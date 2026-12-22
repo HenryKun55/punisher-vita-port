@@ -1,0 +1,63 @@
+/* ole32.dll: COM runtime. The classes are a bare IDirectMusic (a DirectX
+ * version check some games make) and DirectSound (The Punisher creates it with
+ * CoCreateInstance(CLSID_DirectSound8) and then IDirectSound8::Initialize);
+ * Freedom Fighters' movie player asks for DirectShow's AMMultiMediaStream, gets
+ * REGDB_E_CLASSNOTREG and skips the movie. */
+#include "com.h"
+
+uint32_t dsound_object(void);
+
+SHIM(ole32, CoInitialize) { stdcall_ret(c, S_OK, 1); }
+SHIM(ole32, CoUninitialize) { stdcall_ret(c, 0, 0); }
+
+static void dmusic_QueryInterface(Ctx *c)
+{
+    com_addref(THIS);
+    WR32(ARG(2), THIS);
+    stdcall_ret(c, S_OK, 3);
+}
+
+static void dmusic_AddRef(Ctx *c) { stdcall_ret(c, com_addref(THIS), 1); }
+static void dmusic_Release(Ctx *c) { stdcall_ret(c, com_release(THIS), 1); }
+
+static const ComMethod dmusic_methods[] = {
+    { "QueryInterface", dmusic_QueryInterface },
+    { "AddRef", dmusic_AddRef },
+    { "Release", dmusic_Release },
+    { "EnumPort", NULL },
+    { "CreateMusicBuffer", NULL },
+    { "CreatePort", NULL },
+    { "EnumMasterClock", NULL },
+    { "GetMasterClock", NULL },
+    { "SetMasterClock", NULL },
+    { "Activate", NULL },
+    { "GetDefaultPort", NULL },
+    { "SetDirectSound", NULL },
+    { "SetExternalMasterClock", NULL },
+};
+
+SHIM(ole32, CoCreateInstance)
+{
+    Guid clsid, iid;
+    guid_read(ARG(0), &clsid);
+    guid_read(ARG(3), &iid);
+    if (guid_eq(&clsid, "636B9F10-0C7D-11D1-95B2-0020AFDC7421")) {   /* CLSID_DirectMusic */
+        static uint32_t vtbl;
+        if (!vtbl)
+            vtbl = com_vtable("IDirectMusic", dmusic_methods, (int)(sizeof(dmusic_methods) / sizeof(dmusic_methods[0])));
+        WR32(ARG(4), com_new(vtbl, NULL));
+        stdcall_ret(c, S_OK, 5);
+        return;
+    }
+    if (guid_eq(&clsid, "3901CC3F-84B5-4FA4-BA35-AA8172B8A09B") ||   /* CLSID_DirectSound8 */
+        guid_eq(&clsid, "47D4D946-62E8-11CF-93BC-444553540000")) {   /* CLSID_DirectSound */
+        uint32_t o = dsound_object();
+        rt_log("CoCreateInstance(DirectSound, %s) -> %08X", guid_str(&iid), o);
+        WR32(ARG(4), o);
+        stdcall_ret(c, o ? S_OK : E_FAIL, 5);
+        return;
+    }
+    rt_log("CoCreateInstance(%s, %s): class not available", guid_str(&clsid), guid_str(&iid));
+    WR32(ARG(4), 0);
+    stdcall_ret(c, REGDB_E_CLASSNOTREG, 5);
+}

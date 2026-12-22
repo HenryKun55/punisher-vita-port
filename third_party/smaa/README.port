@@ -1,0 +1,1 @@
+SMAA (https://github.com/iryoku/smaa), MIT (licence text in both headers): the reference shader (smaa_shader.h, SMAA.hlsl as a C++ string) and the precomputed area and search lookups (smaa_textures.h), as the Black recomp carries them (src/d3d/). Used by shim/src/post_aa.cpp, which compiles the shader as GLSL 1.20 through SMAA_CUSTOM_SL.

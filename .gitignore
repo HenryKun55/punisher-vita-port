@@ -1,0 +1,13 @@
+# Builds
+build*/
+# The user's own game installation (never committed)
+gamedata/
+# Local tool caches
+graphify-out/
+.DS_Store
+.venv/
+# Vita dependencies built by tools/build_*_vita.sh
+deps/
+__pycache__/
+# The port's art made from the user's own pictures (docs/VITA_ART.md): never committed
+platform/vita/art_local/

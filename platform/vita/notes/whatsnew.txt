@@ -1,0 +1,15 @@
+# What's new in this version: shown once, on the first start of a new version (shim/src/vita_bootui.c).
+# UTF-8 (Latin-1 characters only: the boot font's); one paragraph a line (wrapped on screen);
+# an [en]
+[en]
+Game data is found in more folders (pc, punisher, The Punisher...); when files are missing, a screen says what is wrong.
+Mods: a mods folder replaces game files, and the Gore option builds the gore patch from your own game files.
+Faster: the jungle mission and every mission spend less time per frame.
+Gyro aiming (Options > Controls, off by default).
+PC profiles copied to the Vita no longer break the controls.
+[pt]
+Os arquivos do jogo são encontrados em mais pastas (pc, punisher, The Punisher...); quando falta algo, uma tela diz o que está errado.
+Mods: uma pasta mods substitui arquivos do jogo, e a opção Gore monta o gore patch a partir dos seus próprios arquivos.
+Mais rápido: a missão da selva e todas as outras gastam menos tempo por quadro.
+Mira com giroscópio (Opções > Controle, desligada por padrão).
+Perfis do PC copiados para o Vita não estragam mais os controles.

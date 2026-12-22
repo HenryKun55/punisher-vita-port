@@ -1,0 +1,4 @@
+stb_image.h (v2.30) and stb_image_write.h (v1.16) by Sean Barrett,
+https://github.com/nothings/stb, public domain (or MIT, at your choice),
+unmodified. Used by shim/src/texture_files.c (PNG reading and writing for the
+texture dumping and replacement).

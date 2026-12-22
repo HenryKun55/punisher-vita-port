@@ -1,0 +1,1 @@
+Dear ImGui 1.92.7 (https://github.com/ocornut/imgui), MIT (LICENSE.txt): the core and the OpenGL 2 backend, unmodified. Used by shim/src/overlay.cpp (the F10 settings overlay).

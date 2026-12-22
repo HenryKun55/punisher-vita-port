@@ -1,0 +1,26 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "The Punisher",
+  "system": "PC (Windows)",
+  "type": "recomp",
+  "project": "punisher-vita",
+  "status": "in-progress",
+  "targets": [
+    "PS Vita",
+    "macOS"
+  ],
+  "toolchain": "Custom x86 recompiler",
+  "approach": "Static recompilation of the game's x86 code (pun.exe, 2005) to C with a project-specific recompiler (from the author's Freedom Fighters and Project IGI ports); Windows / Direct3D 8 / DirectInput 8 / winmm reimplemented on SDL2 and OpenGL (vitaGL on the Vita). No game data included.",
+  "notes": "Runs on PS Vita and macOS through static recompilation; no emulator runs the game's CPU code. Hot functions (lighting, skinning, collision, culling, scene transforms) are decompiled with Ghidra and rewritten as native C, each checked against the recompiled code on the same state (native_check). Plan and progress in docs/NATIVE_PLAN.md.",
+  "tags": [
+    "vita",
+    "direct3d8",
+    "decompilation"
+  ],
+  "maintainers": [
+    {
+      "name": "HenryKun55",
+      "link": "https://github.com/HenryKun55"
+    }
+  ]
+}
