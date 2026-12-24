@@ -24,7 +24,7 @@ endif()
 # PUN_UPDATE_REPO (docs/VITA_RELEASE.md); the update check installs a release only when
 # its version is higher, so raise it for every release. major.minor.patch, each 0-9 for
 # minor and patch (the Vita's APP_VER is NN.NN: 0.1.0 -> 00.10, 1.2.3 -> 01.23).
-set(PUN_PORT_VERSION "0.3.2")
+set(PUN_PORT_VERSION "0.5.0")
 set(PUN_UPDATE_REPO "HenryKun55/punisher-vita" CACHE STRING "GitHub owner/repo whose releases the Vita update check reads")
 if(NOT PUN_PORT_VERSION MATCHES "^([0-9]+)\\.([0-9])\\.([0-9])$")
     message(FATAL_ERROR "PUN_PORT_VERSION must be major.minor.patch with one-digit minor and patch")
@@ -267,6 +267,17 @@ if(VITA)
         get_filename_component(tn "${t}" NAME)
         list(APPEND PUN_LANG_TEXTURE_FILES "${t}" "lang/textures/${tn}")
     endforeach()
+    # The ffp programs compiled beforehand (tools/qa/vita_shaders.sh pack): vitaGL reads them
+    # from app0:shaders when ux0:data/punisher/shaders has none; the folders are named by the
+    # hash of the shaders' source (v29-<key>), so a vitaGL that changed them never reads these.
+    file(GLOB_RECURSE PUN_SHADER_GXP RELATIVE "${CMAKE_SOURCE_DIR}/platform/vita/shaders" CONFIGURE_DEPENDS
+         "${CMAKE_SOURCE_DIR}/platform/vita/shaders/*.gxp")
+    set(PUN_SHADER_FILES "")
+    foreach(g ${PUN_SHADER_GXP})
+        list(APPEND PUN_SHADER_FILES "${CMAKE_SOURCE_DIR}/platform/vita/shaders/${g}" "shaders/${g}")
+    endforeach()
+    list(LENGTH PUN_SHADER_GXP PUN_SHADER_N)
+    message(STATUS "VPK: ${PUN_SHADER_N} precompiled ffp programs")
     vita_create_vpk(punisher.vpk ${VITA_TITLEID} eboot.bin
         VERSION ${VITA_VERSION}
         NAME "The Punisher"
@@ -276,6 +287,7 @@ if(VITA)
              "${PUN_UPDATER_DIR}/cacert.pem" cacert.pem
              "${CMAKE_SOURCE_DIR}/data/lang/pt_br.txt" lang/pt_br.txt
              ${PUN_LANG_TEXTURE_FILES}
+             ${PUN_SHADER_FILES}
              "${PUN_BOOT_FONTS}/boot.font" font/boot.font
              "${PUN_BOOT_FONTS}/boot_small.font" font/boot_small.font
              "${CMAKE_SOURCE_DIR}/platform/vita/fonts/OFL.txt" font/Oswald-OFL.txt

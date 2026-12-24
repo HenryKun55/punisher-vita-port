@@ -1,0 +1,154 @@
+--- a/Makefile
++++ b/Makefile
+@@ -21,6 +21,9 @@
+ endif
+ 
+ ifeq ($(PROF_HOOKS),1)
++# The ffp programs' cache directory is named by a hash of everything that makes their source
++SHADER_KEY := $(shell cat source/ffp.c source/shaders/*.h source/shaders/texture_combiners/*.h | cksum | cut -d ' ' -f 1)
++CFLAGS += -DSHADER_KEY=$(SHADER_KEY)u
+ CFLAGS += -DVGL_PROF_HOOKS
+ endif
+ 
+--- a/source/ffp.c
++++ b/source/ffp.c
+@@ -355,9 +355,27 @@
+ 	for (int i = 0; i < 6; i++) {
+ 		out[i] = ffp_stats[i];
+ 		ffp_stats[i] = 0;
++	}
++}
++
++// Opens a cached program: the application's folder on the card first, then the one shipped
++// in the package (app0:shaders, the same names), which is never written.
++static SceUID ffp_open_cached(const char *fname) {
++	SceUID f = sceIoOpen(fname, SCE_O_RDONLY, 0777);
++	if (f < 0) {
++		// static and without printf: the thread that draws has a small stack
++		static char bundled[256];
++		strcpy(bundled, VGL_SHADER_BUNDLE);
++		strcat(bundled, fname + sizeof(VGL_SHADER_DIR) - 1);
++		f = sceIoOpen(bundled, SCE_O_RDONLY, 0777);
+ 	}
++	return f;
+ }
+ 
++unsigned int vglFfpShaderKey(void) {
++	return SHADER_KEY;
++}
++
+ // Messages of the shader compiler while ffp_failed_shader_dump recompiles a failed shader.
+ static char ffp_shark_msgs[4096];
+ static void ffp_shark_log(const char *msg, shark_log_level level, int line) {
+@@ -951,12 +969,12 @@
+ 	if (ffp_dirty_vert) {
+ 		char fname[256];
+ #ifdef HAVE_HIGH_FFP_TEXUNITS
+-		sprintf(fname, "ux0:data/shader_cache/v%d/v/%016llX-%d.gxp", SHADER_CACHE_MAGIC, vert_shader_mask, WVP_ON_GPU);
++		sprintf(fname, VGL_SHADER_DIR "/v%d-%u/v/%016llX-%d.gxp", SHADER_CACHE_MAGIC, SHADER_KEY, vert_shader_mask, WVP_ON_GPU);
+ #else
+-		sprintf(fname, "ux0:data/shader_cache/v%d/v/%08X-%d.gxp", SHADER_CACHE_MAGIC, vert_shader_mask, WVP_ON_GPU);
++		sprintf(fname, VGL_SHADER_DIR "/v%d-%u/v/%08X-%d.gxp", SHADER_CACHE_MAGIC, SHADER_KEY, vert_shader_mask, WVP_ON_GPU);
+ #endif
+ 		uint64_t ffp_t0 = sceKernelGetProcessTimeWide();
+-		SceUID f = sceIoOpen(fname, SCE_O_RDONLY, 0777);
++		SceUID f = ffp_open_cached(fname);
+ 		int ffp_hit = f >= 0;
+ 		if (f >= 0) {
+ 			// Gathering the precompiled shader from cache
+@@ -989,9 +1007,9 @@
+ #ifdef DUMP_SHADER_SOURCES
+ 			}
+ #ifdef HAVE_HIGH_FFP_TEXUNITS
+-			sprintf(fname, "ux0:data/shader_cache/v%d/v/%016llX-%d.cg", SHADER_CACHE_MAGIC, vert_shader_mask, WVP_ON_GPU);
++			sprintf(fname, VGL_SHADER_DIR "/v%d-%u/v/%016llX-%d.cg", SHADER_CACHE_MAGIC, SHADER_KEY, vert_shader_mask, WVP_ON_GPU);
+ #else
+-			sprintf(fname, "ux0:data/shader_cache/v%d/v/%08X-%d.cg", SHADER_CACHE_MAGIC, vert_shader_mask, WVP_ON_GPU);
++			sprintf(fname, VGL_SHADER_DIR "/v%d-%u/v/%08X-%d.cg", SHADER_CACHE_MAGIC, SHADER_KEY, vert_shader_mask, WVP_ON_GPU);
+ #endif
+ 			// Saving shader source in filesystem cache
+ 			f = sceIoOpen(fname, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
+@@ -1306,19 +1324,19 @@
+ 		char fname[256];
+ #ifndef DISABLE_TEXTURE_COMBINER
+ #ifdef HAVE_HIGH_FFP_TEXUNITS
+-		sprintf(fname, "ux0:data/shader_cache/v%d/f/%016llX-%016llX-%08X.cg", SHADER_CACHE_MAGIC, frag_shader_mask, cmb_mask.raw_high, cmb_mask.raw_low);
++		sprintf(fname, VGL_SHADER_DIR "/v%d-%u/f/%016llX-%016llX-%08X.cg", SHADER_CACHE_MAGIC, SHADER_KEY, frag_shader_mask, cmb_mask.raw_high, cmb_mask.raw_low);
+ #else
+-		sprintf(fname, "ux0:data/shader_cache/v%d/f/%08X-%016llX.gxp", SHADER_CACHE_MAGIC, frag_shader_mask, cmb_mask.raw);
++		sprintf(fname, VGL_SHADER_DIR "/v%d-%u/f/%08X-%016llX.gxp", SHADER_CACHE_MAGIC, SHADER_KEY, frag_shader_mask, cmb_mask.raw);
+ #endif
+ #else
+ #ifdef HAVE_HIGH_FFP_TEXUNITS
+-		sprintf(fname, "ux0:data/shader_cache/v%d/f/%016llX-0000000000000000.gxp", SHADER_CACHE_MAGIC, frag_shader_mask);
++		sprintf(fname, VGL_SHADER_DIR "/v%d-%u/f/%016llX-0000000000000000.gxp", SHADER_CACHE_MAGIC, SHADER_KEY, frag_shader_mask);
+ #else
+-		sprintf(fname, "ux0:data/shader_cache/v%d/f/%08X-0000000000000000.gxp", SHADER_CACHE_MAGIC, frag_shader_mask);
++		sprintf(fname, VGL_SHADER_DIR "/v%d-%u/f/%08X-0000000000000000.gxp", SHADER_CACHE_MAGIC, SHADER_KEY, frag_shader_mask);
+ #endif
+ #endif
+ 		uint64_t ffp_t0 = sceKernelGetProcessTimeWide();
+-		SceUID f = sceIoOpen(fname, SCE_O_RDONLY, 0777);
++		SceUID f = ffp_open_cached(fname);
+ 		int ffp_hit = f >= 0;
+ 		if (f >= 0) {
+ 			// Gathering the precompiled shader from cache
+@@ -1431,15 +1449,15 @@
+ 			}
+ #ifndef DISABLE_TEXTURE_COMBINER
+ #ifdef HAVE_HIGH_FFP_TEXUNITS
+-			sprintf(fname, "ux0:data/shader_cache/v%d/f/%016llX-%016llX-%08X.cg", SHADER_CACHE_MAGIC, frag_shader_mask, cmb_mask.raw_high, cmb_mask.raw_low);
++			sprintf(fname, VGL_SHADER_DIR "/v%d-%u/f/%016llX-%016llX-%08X.cg", SHADER_CACHE_MAGIC, SHADER_KEY, frag_shader_mask, cmb_mask.raw_high, cmb_mask.raw_low);
+ #else
+-			sprintf(fname, "ux0:data/shader_cache/v%d/f/%08X-%016llX.cg", SHADER_CACHE_MAGIC, frag_shader_mask, cmb_mask.raw);
++			sprintf(fname, VGL_SHADER_DIR "/v%d-%u/f/%08X-%016llX.cg", SHADER_CACHE_MAGIC, SHADER_KEY, frag_shader_mask, cmb_mask.raw);
+ #endif
+ #else
+ #ifdef HAVE_HIGH_FFP_TEXUNITS
+-			sprintf(fname, "ux0:data/shader_cache/v%d/f/%016llX-0000000000000000.cg", SHADER_CACHE_MAGIC, frag_shader_mask);
++			sprintf(fname, VGL_SHADER_DIR "/v%d-%u/f/%016llX-0000000000000000.cg", SHADER_CACHE_MAGIC, SHADER_KEY, frag_shader_mask);
+ #else
+-			sprintf(fname, "ux0:data/shader_cache/v%d/f/%08X-0000000000000000.cg", SHADER_CACHE_MAGIC, frag_shader_mask);
++			sprintf(fname, VGL_SHADER_DIR "/v%d-%u/f/%08X-0000000000000000.cg", SHADER_CACHE_MAGIC, SHADER_KEY, frag_shader_mask);
+ #endif
+ #endif
+ 			// Saving shader source in filesystem cache
+--- a/source/shared.h
++++ b/source/shared.h
+@@ -299,6 +299,12 @@
+ // Fixed-function pipeline shader cache settings
+ #ifndef DISABLE_FS_SHADER_CACHE
+ #define SHADER_CACHE_MAGIC 29 // This must be increased whenever ffp shader sources or shader mask/combiner mask changes
++#ifndef SHADER_KEY
++#define SHADER_KEY 0u
++#endif
++// The application's own folder (written on a miss) and its package's (read-only, filled beforehand)
++#define VGL_SHADER_DIR "ux0:data/punisher/shaders"
++#define VGL_SHADER_BUNDLE "app0:shaders"
+ //#define DUMP_SHADER_SOURCES // Enable this flag to dump shader sources inside shader cache
+ #endif
+ 
+--- a/source/vgl.c
++++ b/source/vgl.c
+@@ -173,15 +173,16 @@
+ #endif
+ #endif
+ #if !defined(DISABLE_ADVANCED_SHADER_CACHE) || defined(HAVE_SHADER_CACHE)
+-	sceIoMkdir("ux0:data/shader_cache", 0777);
++	sceIoMkdir("ux0:data/punisher", 0777);
++	sceIoMkdir(VGL_SHADER_DIR, 0777);
+ #ifndef DISABLE_ADVANCED_SHADER_CACHE
+ 	char fname[256];
+-	sprintf(fname, "ux0:data/shader_cache/v%d", SHADER_CACHE_MAGIC);
+-	sceIoMkdir(fname, 0777);
+-	sprintf(fname, "ux0:data/shader_cache/v%d/v", SHADER_CACHE_MAGIC);
++	sprintf(fname, VGL_SHADER_DIR "/v%d-%u", SHADER_CACHE_MAGIC, SHADER_KEY);
+ 	sceIoMkdir(fname, 0777);
+-	sprintf(fname, "ux0:data/shader_cache/v%d/f", SHADER_CACHE_MAGIC);
++	sprintf(fname, VGL_SHADER_DIR "/v%d-%u/v", SHADER_CACHE_MAGIC, SHADER_KEY);
+ 	sceIoMkdir(fname, 0777);
++	sprintf(fname, VGL_SHADER_DIR "/v%d-%u/f", SHADER_CACHE_MAGIC, SHADER_KEY);
++	sceIoMkdir(fname, 0777);
+ #endif
+ #ifdef HAVE_SHADER_CACHE
+ 	sprintf(vgl_shader_cache_path, "ux0:data/shader_cache/%s", titleid);

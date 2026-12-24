@@ -80,6 +80,7 @@ build exec()s itself).
 | Gore (`gore`) | Original | no | - | Original / Gore patch: the PC Gore Patch 3.7's kill tables, built by the port from your own `tables.vpp` (see docs/MODS.md). |
 | Mods (`mods`) | on | no | - | The folders of `mods/` replace the game's `dvd_pc` files (Extended Cut's data...). |
 | Skip intro (`skip_intro`) | off | no | - | The menu at 8.7 s instead of ~37 s. |
+| Execution filter (`execution_filter`) | Black & white | yes | - | The game turns the screen black and white during executions (quick kills, interrogations, slaughter kills). Colour leaves them in colour, as the PC patch "The Punisher No Black & White.exe" does: see below. |
 | Pause on focus loss (`pause_on_focus_loss`) | on | yes | - | The game thread waits and the sound stops while the window is in the background. |
 
 ### Gyro aim
@@ -97,6 +98,49 @@ While aiming the sensors only act while the game's fine aim state is on; Always,
 also in free look. Only in play (never in the menus). The signs follow the console's
 axes; Invert gyro X / Y flips them. QA: `gyro=YAW/PITCH` in the input script adds a
 scripted rate on any platform, `set=gyro_aim=2` selects Always.
+### Execution filter (colour executions)
+
+The PC "No Black & White" launcher (part of the Gore Patch) does not change
+pun.exe: it starts the game and, every 30 ms, writes 0 into four bytes of its
+memory, 0x0070E22E..0x0070E231 (the `Time` slider of its .ini is that period).
+0x0070E22C is the game's mode dword (0 to 3), so the bytes above it are always
+0 and the flag that matters is 0x0070E231: set when a kill's slaughter shot
+starts (f_004C1600, f_004D84xx), read by the frame function f_0045D280 -> the
+fade of the screen's saturation (f_0045D630, through f_00514BC0), and by
+f_0045CF00. With the byte at 0, the fade is skipped and the scene stays in
+colour. The port does it in its own way: with `execution_filter` = Colour, a
+hook on f_0045D280 (`pun_frame_filter`, shim/src/game_options.c) clears the
+byte at the start of each frame, before the game reads it; the game's code is
+not otherwise touched, and the launcher is never run. QA: the input script's
+`slaughter=MS` starts the fade without a fight (the flag, and the player's fade
+timer MS ahead); the log says each time the game's flag goes on or off
+(`execution filter: ...`).
+
+Who turns the flag on (the black and white is chosen per animation, not for every
+kill): f_004D84xx, an animation event, sets it when the animation descriptor
+([0x7E2DBC]) is of a type >= 4 and its flags +0xCC do not have 0x400; the same
+event sets 0x0070E232 (a full-screen flash at the end, descriptor flag 0x8000) and
+0x0070E233 (+0xCE bit 0). f_004C1600 (a kill taking the player's fine aim state
+and the meter at +0x168C) sets it at its start. f_004E8E80, an entry of a table in
+.rdata (0x602A30), sets it too (no direct caller: a scripted action). Cleared at
+the end of the timers, at the player's reset (f_004B7D20) and at a mission start.
+
+What the game draws with it, f_00514BC0(amount): amount runs 0 to 1 over the
+player's timer +0x1690 (400 ms), stays at 1 while +0x1694 runs and falls back in
+its last 400 ms. With pixel shaders ([0x676764], set from the device caps) it
+runs the shaders.vpp `slaughter_mode_*.pso`. Without them (the port reports none)
+it takes the fixed-function branch: a full-screen copy of the scene's render
+target, then a second full-screen quad of that copy with stage 1 =
+MODULATE(CURRENT, TFACTOR), the factor going from white to (R, 50, 50) or
+(R, 200, 200) with R from [0x9132D8/DC] (never written: 0). That is a tint, not
+a desaturation. The port used to drop it: a stage without a texture was treated as
+off (render_gl.c stages_for_draw) where D3D8 runs it with the factor; now such a
+stage (stage 1 after a textured stage 0, operations 2..10 not reading the texture)
+runs on a white texel. Measured on Mac: the QA fade (`slaughter=MS`) tints the
+whole scene dark (mean RGB 33/32/35 -> 17/19/19), and with `execution_filter` =
+Colour the picture stays as it is; five missions (0, 4, 8, 9, 14, the whole QA
+script, Tab slaughter mode included, which does not set the flag) never meet such a
+stage outside that fade. No real execution was reached in QA.
 
 ### Temporal AA (experimental)
 
@@ -359,7 +403,14 @@ Not read by the PC build:
   unlocked or not and on or off (a new profile: all off). A profile named
   `V PIRATE` can switch them all. `tools/pun_profile.py profiles/*.pun` lists a
   profile's name, difficulty and cheats (read only). The difficulty sets the
-  player's most health (Easy 5, Normal 3, Hard 2), nothing else regenerates.
+  player's most health (Easy 5, Normal 3, Hard 2; f_00462120) and multiplies every
+  hit the player takes (Easy 0.5, Normal 1, Hard 2; f_004620D0, applied in the
+  damage function f_004AA710 at 0x4AA7FE to a player target), so Hard is 3 times
+  fewer hits than Normal (2/2 against 3/1) and Easy 3.3 times more; nothing else
+  regenerates. Enemies' own health also follows it (f_00452900). The port changes
+  none of it. `PUN_QA_LIFELOG=1` logs each change of the player's health with the
+  profile's difficulty and cheats (qa_life.c); measured on QA copies of a profile
+  set to each difficulty: most health 5 / 3 / 2, difficulty read as set, no cheat on.
 - Shader paths: the D3D caps the port reports say "no vertex or pixel
   shaders" (VertexShaderVersion / PixelShaderVersion 0.0), so the game uses its
   fixed-function fallback; its shaders (shaders.vpp: `embm_pc`, `chrome_pc`,

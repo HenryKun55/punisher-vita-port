@@ -109,6 +109,7 @@ void rt_journal(const uint8_t *p, unsigned n);
  * side made one is not undone (host writes are not journaled). */
 extern uint32_t rt_dt_imports;
 int rt_dt_hostcall(void);   /* counts it when made by the checking thread */
+void rt_dt_hostlog(uint32_t a, uint32_t b);   /* logs an inline host call's arguments (compared per leg) */
 #define RT_PREWRITE(p, n) RT_WATCH((p), 0, (n))
 #define RT_HOSTCALL() ((void)(rt_jn_on && rt_dt_hostcall()))
 #else
@@ -476,6 +477,16 @@ static inline __attribute__((always_inline)) void rt_copy_small(void *d, const v
  * state setters compare at every draw). */
 static inline __attribute__((always_inline)) uint32_t rt_differ_small(const void *a, const void *d, uint32_t b)
 {
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+    if (__builtin_constant_p(b) && b >= 16u && (b & 15u) == 0) {
+        /* 16 bytes a step (unaligned vector loads), the differences or-ed together. */
+        uint8x16_t x = veorq_u8(vld1q_u8((const uint8_t *)a), vld1q_u8((const uint8_t *)d));
+        for (uint32_t i = 16; i < b; i += 16u)
+            x = vorrq_u8(x, veorq_u8(vld1q_u8((const uint8_t *)a + i), vld1q_u8((const uint8_t *)d + i)));
+        uint32x2_t y = vorr_u32(vget_low_u32(vreinterpretq_u32_u8(x)), vget_high_u32(vreinterpretq_u32_u8(x)));
+        return vget_lane_u32(y, 0) | vget_lane_u32(y, 1);
+    }
+#endif
     uint32_t x = 0;
     for (uint32_t i = 0; i < b; i += 4u)
         x |= rt_ld32((const uint8_t *)a + i) ^ rt_ld32((const uint8_t *)d + i);
@@ -685,6 +696,10 @@ uint64_t rt_call_indirect_ic(Ctx *c, uint32_t target, uint32_t esp, uint32_t ecx
  * address of the method (no address matches until the device's vtable exists) and its work
  * with the arguments already read. */
 extern uint32_t g_fast_rs, g_fast_tss;
+/* The render states and the stage states (stage * 29 + type: value | 1 << 32) the device holds: a
+ * SetRenderState / SetTextureStageState with a value already there is skipped by the generated code. */
+extern uint32_t *const g_d3d_rs;
+extern uint64_t *const g_d3d_tss_hit;
 void d3d_fast_rs(uint32_t state, uint32_t value);
 void d3d_fast_tss(uint32_t stage, uint32_t type, uint32_t value);
 extern uint32_t g_fast_stream, g_fast_tex, g_fast_xform, g_fast_indices, g_fast_vshader;

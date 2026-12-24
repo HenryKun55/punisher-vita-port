@@ -40,6 +40,7 @@ typedef struct Settings {
     int texture_dump;
     /* general */
     int skip_intro;
+    int execution_colour; /* 1: quick kills and interrogations in colour (the game's black and white filter off) */
     int language;         /* strings.tbl column: 0 English, 2 French, 3 Spanish, 4 Italian; 5 pt-BR (lang.h) */
     int pause_on_focus_loss;
     int gore;             /* 0 the game's own gore, 1 the Gore Patch (mods.c) */

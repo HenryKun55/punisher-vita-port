@@ -48,24 +48,3 @@ cd gamedata/pc && ../../build/punisher .
 Diagnostics: `PUN_LOG=<file>`; `PUN_SHOT=N` saves every Nth frame as a BMP;
 `PUN_TRACE_EVERY=N` logs every draw of every Nth frame; `PUN_RTT_DEBUG=1` logs
 the render target textures and their sampling.
-
-## License
-
-The code of this port (the recompiler, runtime, shim, tools and the Vita
-platform code) is licensed under the **GNU General Public License v3.0**: see
-[LICENSE](LICENSE).
-
-The game itself is **not** included and is not covered by this license: *The
-Punisher* (Volition / THQ, 2005) and all of its code, data, art, audio and
-text belong to their owners. You need your own copy of the PC game; the port
-recompiles your `pun.exe` and reads your installation's files, and nothing
-from them is stored in this repository.
-
-Third-party code keeps its own license, next to it: Dear ImGui (MIT,
-`third_party/imgui/LICENSE.txt`), SMAA (MIT, license text in the headers of
-`third_party/smaa/`, plus `LICENSE.txt` there), stb (public domain / MIT, in the headers of
-`third_party/stb/`), the Vita SDK debug screen (PSPSDK BSD, in
-`platform/vita/updater/debugScreenFont.c`), Oswald (SIL OFL 1.1,
-`platform/vita/fonts/OFL.txt`) and the fonts used by `tools/lang` (Apache 2.0,
-`tools/lang/fonts/LICENSE-Apache-2.0.txt`). `tools/vitagl/*.patch` are patches
-to vitaGL (LGPL-3.0, `tools/vitagl/LICENSE-LGPL-3.0.txt`); `platform/vita/updater/cacert.pem` is curl's extract of the Mozilla CA bundle (MPL 2.0, `LICENSE-MPL-2.0.txt` next to it).

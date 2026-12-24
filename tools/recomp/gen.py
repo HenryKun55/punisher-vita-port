@@ -106,8 +106,13 @@ PATCHES = {
     # A profile just loaded (f_004DA1C0, called by both loaders): its PC key and mouse bindings
     # back to the defaults the port presses (shim/src/game_options.c).
     0x4DA1C0: ('pun_profile_loaded', 16, 'dbbe84de80a5c6e19f7436e7246b856972a8e95b'),
+    # The frame function (f_0045D280): the execution filter option, colour executions
+    # (shim/src/game_options.c).
+    0x45D280: ('pun_frame_filter', 16, '3437f4ef2126e887c69edfe5e92c31d9d6b96d62'),
     # QA: the player's health from the input script, "life=F" (shim/src/qa_life.c).
     0x46A4D0: ('pun_hud_health', 16, 'b2843b516f5b59a829c2464ca80e62b7b6ae298b'),
+    # QA autoplay: a level to load: logged, and one level redirected to another (shim/src/qa_level.c).
+    0x494620: ('pun_level_load', 16, '9531ba7cecdd611c9dad9238ad74dec45f08b8b3'),
     # The controller's buttons as pictures in the game's texts (shim/src/text_glyphs.c).
     0x518470: ('pun_char_metrics', 16, '465225ece94be54928db54ad29e4aa9e8d95b54e'),
     # 0x5186B0 (the game's text drawing) is patched once, below, by pun_text: the HUD's
@@ -141,6 +146,8 @@ PATCHES = {
     0x515110: ('pun_cull_full', 16, '31568339781ddd4b0b975489a0da6f02c7d19b00'),
     0x515CC0: ('pun_cull_rect', 16, 'aca02d1204e85710f59f996f651386f699bb33e0'),
     0x4A12A0: ('pun_cull_rooms', 16, '0c2b9faec10095321154229936b7601fe593a6c8'),
+    # The C runtime's strstr, in the text parsers of every load (runtime/src/native_text.c).
+    0x5DAD60: ('rt_native_strstr', 16, 'a06138a3bf85d2a91a5a8901a30648f929d2ddd1'),
 }
 
 def _no_twice(name):
@@ -167,10 +174,20 @@ NATIVE = {
     0x005A3454: ('rt_native_vec4_mat4', [(0x005A3454, 153, 'b154073c9eb3072716ae5308e0ec9e0d0e2dbca3')]),
     # 4x4 matrix product (runtime/src/native_skin.c).
     0x005A34ED: ('rt_native_mat4_mul', [(0x005A34ED, 227, 'cb3a47cdb01676c8b5b1cd694931de974dd88e72')]),
+    # The path search's binary min-heap (runtime/src/native_heap.c): sift-down, push, update.
+    0x005552F0: ('rt_native_heap_down', [(0x005552F0, 193, 'de307d954b5b6b70945bc062135f8a3deed7c987')]),
+    0x00555450: ('rt_native_heap_push', [(0x00555450, 49, 'c5fa5665ec22ff80ae8b45fb16eb3fda9715d214'),
+                                          (0x005553C0, 131, '037c9064ca942a3b00866fabdeccbb66928fdb35'),
+                                          (0x005552F0, 193, 'de307d954b5b6b70945bc062135f8a3deed7c987')]),
+    0x00555490: ('rt_native_heap_update', [(0x00555490, 19, '63a82facbcdd5e8cc7c68d57a56677834141aca0'),
+                                            (0x005553C0, 131, '037c9064ca942a3b00866fabdeccbb66928fdb35'),
+                                            (0x005552F0, 193, 'de307d954b5b6b70945bc062135f8a3deed7c987')]),
     # The packed files' inflate wrappers, on the host's zlib (runtime/src/native_zlib.c).
     0x00527B00: ('rt_native_inflate_step', [(0x00527B00, 90, '2c09fb5497cbaf1dff69382df89cf210ddd3a570')]),
     0x00527B60: ('rt_native_inflate_end', [(0x00527B60, 12, '6ca0165119f696b331fdab804db4270c80d8f8e8')]),
     0x00527B70: ('rt_native_inflate_init', [(0x00527B70, 104, 'd933135aa665bebaeee0fe3d3b62dd7621e9ea0e')]),
+    # The parser's "inside a comment?" walk (runtime/src/native_text.c).
+    0x00526170: ('rt_native_comment_state', [(0x00526170, 102, '4c7052b6c08c5b639df52658f0e8ba83f1ea5cf0')]),
 }
 
 # Native versions of a part of a function: hook address -> (host function,
@@ -199,6 +216,8 @@ BLOCK_HOOKS = {
     # A level's <level>_text.tbl, parsed from its packfile in memory (0x5270D0 keeps
     # no name): eax becomes our Brazilian Portuguese copy (shim/src/lang.c).
     0x4A310C: ('pun_lang_parse_memory', 0x4A310C, [(0x4A310C, 6, '37f904a2ce743562b6b4f8d314196757e6accffb')]),
+    # The start's logo hold, an 8 s clock loop in f_004DDA80: 2.5 s on the Vita, any button ends it (shim/src/game_options.c).
+    0x4DDCE1: ('pun_logo_hold', 0x4DDCFB, [(0x4DDCE1, 26, 'd7e14b4645e865c593004f007f591636fefb2284')]),
     0x52ED4D: ('rt_block_patches', 0x52ED4D, [(0x52EC86, 199, '66602961684efa06fd76132dbe9c7e0f7f30fc53')]),
 }
 
@@ -209,10 +228,10 @@ BLOCK_HOOKS = {
 REG_ALT = '|'.join(REGS32)
 TOKEN_RE = re.compile(r'\bST\((\d)\)|\bfpush\(c, |\bfpop\(c\);|\bFTOP\b|\bgoto L_'
                       r'|\b(%s)\s*(?:[-+*/%%&|^]|<<|>>)?=(?!=)'
-                      r'|\b[IXCR]?SPILL;|\b[IXC]?RELOAD;|\bRET[VC]\b' % REG_ALT)
+                      r'|\b[IXCRQ]?SPILL;|\b[IXCQ]?RELOAD;|\bRET[VC]\b' % REG_ALT)
 # `fst st(0)`, `fxch st(0)`... lower to self-assignments, which compilers warn about.
 SELF_ASSIGN_RE = re.compile(r'(?<![\w\]])(fr\d|c->st\[[^\]]*\]) = \1;')
-REGWRITE_RE = re.compile(r'\b(%s)\s*(?:[-+*/%%&|^]|<<|>>)?=(?!=)|\b([CI]?)RELOAD;' % REG_ALT)
+REGWRITE_RE = re.compile(r'\b(%s)\s*(?:[-+*/%%&|^]|<<|>>)?=(?!=)|\b([CIQ]?)RELOAD;' % REG_ALT)
 
 
 class _Top:
@@ -235,6 +254,9 @@ INDIRECT_CALL = ('(ge->addr == t && ge->fast ? ge->fast(c, esp, ecx, eax) '
                  ': rt_call_indirect_ic(c, t, esp, ecx, eax, &ic))')
 # Vtable offsets of IDirect3DDevice8 methods called through a fast path (i_call): slot -> (name, args).
 FAST_COM = {0xC8: ('rs', 2), 0xFC: ('tss', 3), 0xF4: ('tex', 2), 0x14C: ('stream', 3), 0x94: ('xform', 2), 0x154: ('indices', 2), 0x130: ('vshader', 1)}
+# Hooks that decline almost every call: a cheap test of the arguments, made in the hooked function
+# itself, in place of a call into the host (the hook repeats it). 0x519670: only the port's glyph texture.
+HOOK_GUARDS = {0x519670: 'rt_ld32(g_mem + (uint32_t)(esp + 4u)) == 0x7FFF0001u'}
 FUNC_PROTO = 'uint64_t f_%08X(Ctx *c, uint32_t esp, uint32_t ecx, uint32_t eax)'
 RET_REGS = frozenset(('eax', 'esp'))
 
@@ -750,6 +772,10 @@ class FuncGen:
             for m in REGWRITE_RE.finditer(' '.join(code)):
                 if m.group(1):
                     gen.add(m.group(1))
+                elif m.group(2) == 'Q':
+                    # QRELOAD: the generic way of a call that has a host-only way beside it (QSPILL below):
+                    # the registers the fast way leaves are as dirty as before; only eax and esp are known.
+                    gen |= RET_REGS
                 else:
                     # After a direct call eax and esp come back in the return value.
                     gen, reset = (set(RET_REGS) if m.group(2) == 'C' else set()), True
@@ -860,17 +886,19 @@ class FuncGen:
             elif tok.endswith('SPILL;'):
                 # CSPILL: call of a generated function (eax, ecx, esp passed as
                 # arguments); RSPILL: return (eax, esp in the return value).
-                keep = st['dirty'] - {'CSPILL;': ARG_REGS, 'RSPILL;': RET_REGS}.get(tok, set())
+                keep = st['dirty'] - {'CSPILL;': ARG_REGS, 'QSPILL;': ARG_REGS, 'RSPILL;': RET_REGS}.get(tok, set())
+                if tok == 'QSPILL;':
+                    st['qdirty'] = frozenset(st['dirty'])   # what the fast way (no spill, no reload) leaves dirty
                 s = self.int_spill(keep)
                 if tok != 'ISPILL;':
                     s += self.fpu_flush(mode, st['d'], st['sync'])
                     st['dspill'] = st['d']
                 out.append(s.rstrip())
             elif tok.endswith('RELOAD;'):
-                if tok == 'CRELOAD;':
+                if tok in ('CRELOAD;', 'QRELOAD;'):
                     s = ('eax = (uint32_t)rv; esp = (uint32_t)(rv >> 32); ecx = c->r[1]; edx = c->r[2]; '
                          'ebx = c->r[3]; ebp = c->r[5]; esi = c->r[6]; edi = c->r[7];')
-                    st['dirty'] = set(RET_REGS)
+                    st['dirty'] = set(RET_REGS) | (st['qdirty'] if tok == 'QRELOAD;' else set())
                 else:
                     s = ('eax = c->r[0]; ecx = c->r[1]; edx = c->r[2]; ebx = c->r[3]; '
                          'esp = c->r[4]; ebp = c->r[5]; esi = c->r[6]; edi = c->r[7];')
@@ -2116,13 +2144,22 @@ class FuncGen:
             # the target is the host's method, its work is done here with the arguments read off the
             # stack, without the context, the thunk and the stack's return address (nothing reads it);
             # the same state afterwards as the thunk's: the arguments popped, eax = D3D_OK.
+            # The host methods never read the registers, so only the generic way spills them (QSPILL /
+            # QRELOAD: the dirty set of the registers after the call is what the fast way leaves).
+            # SetRenderState and SetTextureStageState with a value the device already holds do nothing:
+            # that is decided here from the host's tables (recomp.h g_d3d_rs, g_d3d_tss_hit).
             sym, nargs = fast
-            args = ', '.join('GRD32(esp + %du)' % (4 * (i + 1)) for i in range(nargs))
-            # (CSPILL before the branch: the pass that drops the spills of registers not changed since
-            # the last one follows the text, and both ways must leave the context as it assumes.)
-            return ['{ uint32_t t = %s; CSPILL; if (t == g_fast_%s) { d3d_fast_%s(%s); esp += %du; eax = 0u; } else { '
-                    'esp -= 4u; GWR32(esp, %s); %s uint64_t rv = %s; CRELOAD; } }' % (
-                        self.rd(op, 4), sym, sym, args, 4 * (nargs + 1), ret, INDIRECT_CACHE, INDIRECT_CALL)]
+            names = ['a%d' % i for i in range(nargs)]
+            reads = ' '.join('const uint32_t %s = GRD32(esp + %du);' % (n, 4 * (i + 1)) for i, n in enumerate(names))
+            call = 'd3d_fast_%s(%s);' % (sym, ', '.join(names))
+            if sym == 'rs':
+                call = 'if (__builtin_expect(!(a0 < 256u && g_d3d_rs[a0] == a1), 0)) ' + call
+            elif sym == 'tss':
+                call = ('if (__builtin_expect(!(a0 < 8u && a1 < 29u && g_d3d_tss_hit[a0 * 29u + a1] == ((uint64_t)a2 | (1ull << 32))), 0)) '
+                        + call)
+            return ['{ uint32_t t = %s; if (t == g_fast_%s) { %s %s esp += %du; eax = 0u; } else { QSPILL; '
+                    'esp -= 4u; GWR32(esp, %s); %s uint64_t rv = %s; QRELOAD; } }' % (
+                        self.rd(op, 4), sym, reads, call, 4 * (nargs + 1), ret, INDIRECT_CACHE, INDIRECT_CALL)]
         return ['{ uint32_t t = %s; esp -= 4u; GWR32(esp, %s); CSPILL; %s uint64_t rv = %s; CRELOAD; }' % (
             self.rd(op, 4), ret, INDIRECT_CACHE, INDIRECT_CALL)]
 
@@ -2518,21 +2555,29 @@ class Generator:
             print('  unsupported %-30s %d' % (k, v))
 
     def wrap(self, entry, body, fg, name=None, hook=None):
+        # Native hooks run before the register locals are loaded: a hook that takes over
+        # (most calls of a hot native) skips the prologue.
+        pre = []
         if hook:
-            body = ['    { uint64_t hr; if (RT_NATIVE(%s, %s, c, esp, ecx, eax, &hr)) { return hr; } }' % (h(entry), hook)] + body
+            guard = HOOK_GUARDS.get(entry)
+            pre.append('    { uint64_t hr; if (%sRT_NATIVE(%s, %s, c, esp, ecx, eax, &hr)) { return hr; } }' % (
+                guard + ' && ' if guard else '', h(entry), hook))
         if entry in self.probes:
             # Diagnostic probe requested at configure time (PUN_PROBES).
             body = ['    c->r[0] = eax; c->r[1] = ecx; c->r[4] = esp; rt_probe(c, 0x%08Xu);' % entry] + body
         hle = self.hle.get(entry)
         if hle:
-            body = ['    { uint64_t hr; if (RT_NATIVE(%s, %s, c, esp, ecx, eax, &hr)) { return hr; } }' % (h(entry), hle)] + body
+            guard = HOOK_GUARDS.get(entry)
+            pre.insert(0, '    { uint64_t hr; if (%sRT_NATIVE(%s, %s, c, esp, ecx, eax, &hr)) { return hr; } }' % (
+                guard + ' && ' if guard else '', h(entry), hle))
         # Profiler hooks (empty unless PUN_PROFILE): every exit restores the caller.
         body = [re.sub(r'\breturn\b', 'PROF_EXIT; return', line) for line in body]
+        pre = [re.sub(r'\breturn\b', 'PROF_EXIT; return', line) for line in pre]
         text = '\n'.join(body)
         proto = FUNC_PROTO % entry
         if name:
             proto = 'static ' + proto.replace('f_%08X(' % entry, name + '(')
-        out = [proto, '{'] + self.prologue(text, fg) + ['    PROF_ENTER(%s);' % h(entry), text, '}\n\n']
+        out = [proto, '{'] + ['    PROF_ENTER(%s);' % h(entry)] + pre + self.prologue(text, fg) + [text, '}\n\n']
         # Native hooks are declared where they are used (not in recomp_gen.h, which
         # every generated file includes: adding one rebuilds only this file).
         decls = []

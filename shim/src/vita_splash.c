@@ -12,6 +12,7 @@
  *              red when blood_time.png (grey: 0-250, 255 never) is reached;
  *   6.0-6.6 s  everything fades to black, and the game starts (the version and the update
  *              panel of vita_bootui.c go over the black).
+ * The times above are the choreography's own; it is played 2.64 times faster (SHOW_US, 2.5 s).
  * Any button skips to the end. Only pic0.png and logo.png are needed: a missing blur stays
  * sharp, no blood.png no blood. The timeline is also in tools/art/make_variants.py, which
  * draws the previews with it: change both together.
@@ -52,7 +53,8 @@
 #define BLOOD_1 5200000
 #define OUT_0 6000000
 #define OUT_1 6600000
-#define END_US 6600000
+#define END_US 6600000   /* the length of the choreography above */
+#define SHOW_US 2500000  /* how long it plays: the whole sequence is run faster (any button still skips it) */
 #define BLOOD_EDGE 96   /* the blood's edge: full 255 / 96 levels of blood_time behind its front */
 
 #define ANY_BUTTON (SCE_CTRL_SELECT | SCE_CTRL_START | SCE_CTRL_UP | SCE_CTRL_RIGHT | SCE_CTRL_DOWN | SCE_CTRL_LEFT | \
@@ -392,8 +394,9 @@ int vita_splash_run(uint32_t *framebuffer)
             break;
         }
         held = now;
-        if (t >= END_US)
+        if (t >= SHOW_US)
             break;
+        t = t * END_US / SHOW_US;
         SceInt64 t0 = sceKernelGetProcessTimeWide();
         frame_at(work, &s, t);
         memcpy(buf[back], work, (size_t)SW * SH * 4);

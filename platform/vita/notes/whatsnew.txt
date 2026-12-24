@@ -2,14 +2,16 @@
 # UTF-8 (Latin-1 characters only: the boot font's); one paragraph a line (wrapped on screen);
 # an [en]
 [en]
-Game data is found in more folders (pc, punisher, The Punisher...); when files are missing, a screen says what is wrong.
-Mods: a mods folder replaces game files, and the Gore option builds the gore patch from your own game files.
-Faster: the jungle mission and every mission spend less time per frame.
-Gyro aiming (Options > Controls, off by default).
-PC profiles copied to the Vita no longer break the controls.
+Fixed: the game froze when slaughter mode turned the screen black and white (0.4.0).
+Faster start: the opening and the game's logo take 2.5 s instead of 8 (any button skips them).
+No more stutter in the first seconds of a mission: the shaders come ready in the package and are kept on the memory card.
+Faster loading and less time per frame in the heaviest missions.
+Execution filter option (Options > General): keep executions in colour instead of black and white.
+The log measures how fast the memory is, to find the slowdowns in the junkyard.
 [pt]
-Os arquivos do jogo são encontrados em mais pastas (pc, punisher, The Punisher...); quando falta algo, uma tela diz o que está errado.
-Mods: uma pasta mods substitui arquivos do jogo, e a opção Gore monta o gore patch a partir dos seus próprios arquivos.
-Mais rápido: a missão da selva e todas as outras gastam menos tempo por quadro.
-Mira com giroscópio (Opções > Controle, desligada por padrão).
-Perfis do PC copiados para o Vita não estragam mais os controles.
+Corrigido: o jogo travava quando o modo slaughter deixava a tela em preto e branco (0.4.0).
+Início mais rápido: a abertura e o logo do jogo levam 2,5 s em vez de 8 (qualquer botão pula).
+Sem travadinhas nos primeiros segundos da missão: os shaders vêm prontos no pacote e ficam guardados no cartão.
+Carregamento mais rápido e menos tempo por quadro nas missões mais pesadas.
+Opção Filtro das execuções (Opções > Geral): as execuções ficam coloridas em vez de preto e branco.
+O log mede a velocidade da memória, para achar as lentidões no ferro-velho.

@@ -30,6 +30,7 @@
 #define RQ_NO_REDIRECT
 #include "render_queue.h"
 #include "render_backend.h"
+#include "rprof.h"
 #include "settings.h"
 #include "post_aa.h"
 
@@ -1787,11 +1788,29 @@ static int apply_stages(const DrawCmd *d)
             continue;
         }
         active++;
+        const int plain = st->tex == DRAW_STAGE_PLAIN;
         glEnable(GL_TEXTURE_2D);
-        GLuint real = rq_tex_name(st->tex);
+        GLuint real;
+        if (plain) {
+            /* No texture: a white texel the combiner never reads (see stage_runs_plain). */
+            static GLuint white;
+            if (!white) {
+                const uint32_t texel = 0xFFFFFFFFu;
+                glGenTextures(1, &white);
+                glBindTexture(GL_TEXTURE_2D, white);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &texel);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            }
+            real = white;
+            glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+        } else {
+            real = rq_tex_name(st->tex);
+        }
         glBindTexture(GL_TEXTURE_2D, real);
-        apply_aniso(real, st->minf);
-        int target = n_rtt ? rtt_index(real) : 0;
+        if (!plain)
+            apply_aniso(real, st->minf);
+        int target = n_rtt && !plain ? rtt_index(real) : 0;
         if (target && rtt[target - 1].dirty && target - 1 != cur_rtt)
             rtt_finish(target - 1);
         set_unit_flip(i, target != 0);
@@ -2530,11 +2549,12 @@ void bk_draw(const void *cmd)
     if (B.diag == DIAG_NO_BLENDED && d->blend)
         return;
     uint64_t t0 = bk_now();
+    const uint64_t rp0 = rp_now();
     BK_PROF(PROF_H_BK_BUF);
 #if defined(__vita__)
     if (n_pend) {
         for (int s = 0; s < MAX_STAGES; s++)
-            if (d->stage[s].tex)
+            if (d->stage[s].tex && d->stage[s].tex != DRAW_STAGE_PLAIN)   /* PLAIN is no name: rq_tex_name looped on it */
                 pend_flush_sampled(rq_tex_name(d->stage[s].tex));
         pend_flush_cur();
     }
@@ -2553,11 +2573,17 @@ void bk_draw(const void *cmd)
         rtt_scene_post(cur_rtt);   /* 2D after the 3D: AO and TAA on the 3D alone */
 #endif
     BK_PROF(PROF_H_BK_STATES);
+    uint64_t rpt = rp_now();
     apply_states(d);
+    rp_add(RP_STATES, rpt);
     BK_PROF(PROF_H_BK_STAGES);
+    rpt = rp_now();
     int stages = apply_stages(d);
+    rp_add(RP_STAGES, rpt);
     BK_PROF(PROF_H_BK_XFORM);
+    rpt = rp_now();
     apply_transforms(d);
+    rp_add(RP_XFORM, rpt);
     BK_PROF(PROF_H_BK_PTRS);
 
     /* Pointers are offsets into A->vbo while it is bound (vitaGL and GL record
@@ -2650,7 +2676,9 @@ void bk_draw(const void *cmd)
      * indices for the highest one before copying the vertex arrays. */
     const int mirror = (d->hud == BG_L || d->hud == BG_R || d->hud == BG_LR || d->hud == BG_FULL) && L->pretransformed && target_wide() &&
                        !draw_is_fullscreen_pass(d);
+    rpt = rp_now();
     issue_draw(d, !mirror);
+    rp_add(RP_GLDRAW, rpt);
     /* A menu background (hud_anchor.c) into the wide screen's sides, never its
      * edge stretched nor its content twice (the war zone's map has its minimap
      * in it): a band (the header's, the footer's, a cutscene's bars) mirrored
@@ -2695,6 +2723,7 @@ void bk_draw(const void *cmd)
     if (L->use_color)
         color_cache_valid = 0;   /* GL leaves the current color undefined after a color array */
     t_gl_us += bk_now() - t1;
+    rp_add(RP_BKDRAW, rp0);
     BK_PROF(PROF_H_STATE);
 }
 

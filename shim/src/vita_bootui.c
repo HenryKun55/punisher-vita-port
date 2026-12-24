@@ -18,7 +18,7 @@
  * 8-bit alpha glyphs by tools/make_vita_boot_font.py and packed as app0:font/.
  *
  * Ported from the author's OpenMoHAA Vita port (code/sys/vita_bootui.c there),
- * relicensed by its author under this repository's license (GPL-3.0). */
+ * relicensed by its author under this repository's MIT license. */
 #if defined(__vita__)
 #include "vita_bootui.h"
 #include "vita_update.h"

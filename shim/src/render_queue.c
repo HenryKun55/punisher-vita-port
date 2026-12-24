@@ -35,6 +35,8 @@
 
 #define RQ_NO_REDIRECT
 #include "render_queue.h"
+#include "rprof.h"
+#include "render_backend.h"
 
 int rq_on;
 
@@ -358,10 +360,104 @@ static uint64_t thread_clock_us(void)
     return (uint64_t)t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000ull;
 #endif
 }
+int rp_on = 0;
+uint64_t rp_us[RP_N], rp_cnt[RP_N], rp_slow_cnt[RP_N], rp_slow_us[RP_N];
+
+/* Time per recorded command (by function), for the "rprof:" lines. */
+#define RP_FN 96
+static struct {
+    const void *fn;
+    uint64_t n, us, max;
+} rp_fn[RP_FN];
+static uint64_t rp_win_start, rp_win_frames, rp_win_cmds, rp_cpu_prev;
+
+static void rp_fn_add(const void *fn, uint64_t us)
+{
+    unsigned i = (unsigned)(((uintptr_t)fn >> 2) * 2654435761u) % RP_FN;
+    for (unsigned k = 0; k < RP_FN; k++, i = (i + 1) % RP_FN)
+        if (rp_fn[i].fn == fn || !rp_fn[i].fn) {
+            rp_fn[i].fn = fn;
+            rp_fn[i].n++;
+            rp_fn[i].us += us;
+            if (us > rp_fn[i].max)
+                rp_fn[i].max = us;
+            return;
+        }
+}
+
+static void rp_report(uint64_t now, int tid_cpu)
+{
+    const uint64_t wall = now - rp_win_start;
+    const double fr = rp_win_frames ? (double)rp_win_frames : 1.0;
+    uint64_t cpu = 0;
+#if defined(__vita__)
+    SceKernelThreadInfo ti;
+    memset(&ti, 0, sizeof(ti));
+    ti.size = sizeof(ti);
+    if (tid_cpu > 0 && sceKernelGetThreadInfo(tid_cpu, &ti) == 0) {
+        cpu = (uint64_t)ti.runClocks;
+    }
+#else
+    (void)tid_cpu;
+#endif
+    rt_log("rprof: %.1f s, %llu frames, %llu commands: the thread ran %.2f ms of %.2f ms wall a frame (cpu clock %llu us)",
+           (double)wall / 1e6, (unsigned long long)rp_win_frames, (unsigned long long)rp_win_cmds,
+           (double)(cpu - rp_cpu_prev) / fr / 1000.0, (double)wall / fr / 1000.0, (unsigned long long)cpu);
+    rp_cpu_prev = cpu;
+    static const char *const nm[RP_N] = { "bk_draw", "states", "stages", "xform", "gl draw" };
+    char line[400];
+    int len = 0;
+    for (int i = 0; i < RP_N; i++) {
+        len += snprintf(line + len, sizeof(line) - (size_t)len, "%s%s %.2f ms %.0f calls (slow>300us: %.2f ms in %.1f)", i ? "; " : "", nm[i],
+                        (double)rp_us[i] / fr / 1000.0, (double)rp_cnt[i] / fr, (double)rp_slow_us[i] / fr / 1000.0,
+                        (double)rp_slow_cnt[i] / fr);
+        rp_us[i] = rp_cnt[i] = rp_slow_cnt[i] = rp_slow_us[i] = 0;
+    }
+    rt_log("rprof: per frame: %s", line);
+    /* The five commands that took most: address (arm-vita-eabi-addr2line -fe punisher), calls and ms a frame, longest. */
+    for (int top = 0; top < 6; top++) {
+        int b = -1;
+        for (int i = 0; i < RP_FN; i++)
+            if (rp_fn[i].fn && (b < 0 || rp_fn[i].us > rp_fn[b].us))
+                b = i;
+        if (b < 0 || !rp_fn[b].us)
+            break;
+        rt_log("rprof: command %p (bk_draw%+ld): %.2f ms %.1f calls a frame, longest %.2f ms", rp_fn[b].fn, (long)((intptr_t)rp_fn[b].fn - (intptr_t)(uintptr_t)bk_draw), (double)rp_fn[b].us / fr / 1000.0,
+               (double)rp_fn[b].n / fr, (double)rp_fn[b].max / 1000.0);
+        rp_fn[b].us = 0;
+    }
+    memset(rp_fn, 0, sizeof(rp_fn));
+    rp_win_start = now;
+    rp_win_frames = rp_win_cmds = 0;
+}
+
 static _Atomic int gl_ready;
+
+static void rp_config(void)
+{
+#if defined(__vita__)
+    rp_on = 0;   /* off unless rprof=1: the clock reads cost on the console, and a freeze was seen with it on */
+    FILE *f = fopen("ux0:data/punisher/punisher.cfg", "r");
+    if (f) {
+        char buf[128];
+        while (fgets(buf, sizeof(buf), f))
+            if (!strncmp(buf, "rprof=", 6))
+                rp_on = buf[6] == '1';
+        fclose(f);
+    }
+#else
+    const char *e = getenv("PUN_RPROF");
+    rp_on = e && e[0] == '1';
+#endif
+    /* The module may load at another address than it was linked at (the log's addresses are shifted
+     * by this base minus bk_draw's address in `nm -n punisher`). */
+    rt_log("render: code base: bk_draw is at %p (rprof lines give each command as bk_draw+offset)", (const void *)bk_draw);
+    rt_log("render: time per phase (rprof) %s", rp_on ? "on" : "off (rprof=1 turns it on)");
+}
 
 static void render_loop(void)
 {
+    rp_config();
     platform_gl_init();
     atomic_store(&gl_ready, 1);
     notify_game();
@@ -405,6 +501,19 @@ static void render_loop(void)
                 frame++;
                 c = NULL;
                 const uint64_t t1 = thread_clock_us();
+                if (rp_on) {
+                    if (!rp_win_start)
+                        rp_win_start = t1;
+                    rp_win_frames++;
+                    if (t1 - rp_win_start >= 10000000u)
+                        rp_report(t1,
+#if defined(__vita__)
+                                  sceKernelGetThreadId()
+#else
+                                  0
+#endif
+                        );
+                }
                 atomic_fetch_add(&busy_us, t1 - t0);
                 atomic_fetch_add(&busy_total_us, t1 - t0);
                 t0 = t1;
@@ -423,7 +532,13 @@ static void render_loop(void)
              * in profile.txt; arm-vita-eabi-addr2line -fe build-vita-prof/punisher). */
             rt_prof_render = (uint32_t)(uintptr_t)h->fn & ~1u;
 #endif
-            h->fn(h + 1);
+            if (rp_on) {
+                const uint64_t c0 = thread_clock_us();
+                h->fn(h + 1);
+                rp_fn_add((const void *)h->fn, thread_clock_us() - c0);
+                rp_win_cmds++;
+            } else
+                h->fn(h + 1);
 #if defined(PUN_PROFILE)
             rt_prof_render = PROF_H_RUN;
 #endif
@@ -669,10 +784,21 @@ static GLuint *name_slot(Names *n, GLuint v)
     return &n->map[v];
 }
 
+/* Names the recorder hands out are small counts. A value past this is not a name (the stage
+ * marker DRAW_STAGE_PLAIN, 0xFFFFFFFF, reached here once): name_slot would double its table
+ * size until the 32-bit counter wrapped to 0 and spin forever on the render thread. */
+#define NAME_LIMIT 0x01000000u
+
 GLuint rq_tex_name(GLuint name)
 {
     if (!rq_on || !name)
         return name;
+    if (name >= NAME_LIMIT) {
+        static int logged;
+        if (!logged++)
+            rt_log("render: texture name %08X is not a name (ignored)", (unsigned)name);
+        return 0;
+    }
     GLuint *s = name_slot(&tex_names, name);
     if (!*s)
         glGenTextures(1, s);
@@ -683,6 +809,12 @@ GLuint rq_buf_name(GLuint name)
 {
     if (!rq_on || !name)
         return name;
+    if (name >= NAME_LIMIT) {
+        static int logged;
+        if (!logged++)
+            rt_log("render: buffer name %08X is not a name (ignored)", (unsigned)name);
+        return 0;
+    }
     GLuint *s = name_slot(&buf_names, name);
     if (!*s)
         glGenBuffers(1, s);

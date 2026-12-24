@@ -40,6 +40,9 @@ typedef struct RenderState {
     float vp_minz, vp_maxz;
     float mat_diffuse[4], mat_ambient[4], mat_specular[4], mat_emissive[4], mat_power;
     Light lights[MAX_LIGHTS];
+    /* d3d8.c set_tss: [stage][type] = value | 1 << 32 once the stage state holds that value, so the
+     * generated code skips a SetTextureStageState that changes nothing (cleared with the state). */
+    uint64_t tss_hit[8][29];
 } RenderState;
 
 extern RenderState g_rs;

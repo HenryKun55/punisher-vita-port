@@ -25,6 +25,14 @@
 #include <string.h>
 #include <vitaGL.h>
 
+/* The private vitaGL's count of the ffp programs it made this frame (patch 0013): [0] vertex and
+ * [1] fragment compiled by the shader compiler, [2] and [3] read from the cache (the card's, or
+ * the package's), [4] us in the compiles, [5] us in the reads. The key names the cache's folder
+ * (patch 0014). */
+extern void vglFfpStats(uint32_t out[6]) __attribute__((weak));
+extern unsigned vglFfpShaderKey(void) __attribute__((weak));
+
+
 #define SCREEN_W 960
 #define SCREEN_H 544
 
@@ -259,6 +267,8 @@ void platform_gl_init(void)
         mem_report("before vitaGL");
         vglInitExtended(0x800000, SCREEN_W, SCREEN_H, 0x1800000, SCE_GXM_MULTISAMPLE_NONE);
         mem_report("after vitaGL");
+        if (vglFfpShaderKey)
+            rt_log("shaders: ffp programs in ux0:data/punisher/shaders/v29-%u (and app0:shaders)", vglFfpShaderKey());
         frame_pacing_init();
         gl_ready = 1;
     }
@@ -287,6 +297,21 @@ void platform_swap(void)
     const uint64_t t0 = sceKernelGetProcessTimeWide();
     vglSwapBuffers(GL_FALSE);
     platform_frame_time(FT_SWAP, sceKernelGetProcessTimeWide() - t0);
+    if (vglFfpStats) {
+        static uint32_t ffp_tot[6];
+        static unsigned ffp_frames;
+        uint32_t st[6];
+        vglFfpStats(st);
+        ffp_frames++;
+        if (st[0] | st[1] | st[2] | st[3]) {
+            for (int i = 0; i < 6; i++)
+                ffp_tot[i] += st[i];
+            rt_log("shaders: frame %u: %u vertex + %u fragment compiled (%.1f ms), %u + %u read from the cache (%.1f ms)"
+                   "; so far %u compiled, %u read",
+                   ffp_frames, st[0], st[1], st[4] / 1000.0, st[2], st[3], st[5] / 1000.0,
+                   ffp_tot[0] + ffp_tot[1], ffp_tot[2] + ffp_tot[3]);
+        }
+    }
     /* vitaGL's buffers are on screen: the boot picture's can go. */
     if (boot_fb_block >= 0 && ++boot_fb_swaps >= 2) {
         sceDisplayWaitVblankStart();

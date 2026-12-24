@@ -30,6 +30,8 @@
 #                The message layouts end at the screenshot of the message (message.png).
 #        PRESS   1: on the message layouts, after message.png press Cross (a real key sent to the
 #                Vita3K process, no focus taken) and report the seconds until the game closes
+#        QA_FILE a QA autoplay file (tools/qa/chop2_autoplay.sh) copied to ux0:data/punisher/qa_autoplay.txt for the
+#                run (shim/src/qa_level.c: it also drives the input and puts the profiles in profiles_qa)
 #        MORE    1: an empty ux0:data/punisher/input_more.txt, read by the game as it runs
 #                (platform_common.c): a driver appends actions when the log says so
 #                (tools/qa/vita_mission.sh)
@@ -106,7 +108,8 @@ empty) ;;
 *) echo "unknown LAYOUT=$LAYOUT" >&2; exit 1 ;;
 esac
 printf '%s' "$SCRIPT" > "$DATA/input.txt"
-rm -f "$DATA/shot_now.txt" "$DATA/punisher.log" "$DATA/profile.txt" "$DATA/punisher.cfg" "$DATA/input_more.txt"
+rm -f "$DATA/shot_now.txt" "$DATA/punisher.log" "$DATA/profile.txt" "$DATA/punisher.cfg" "$DATA/input_more.txt" "$DATA/qa_autoplay.txt"
+[ -n "${QA_FILE:-}" ] && cp "$QA_FILE" "$DATA/qa_autoplay.txt"
 [ "${MORE:-}" = 1 ] && : > "$DATA/input_more.txt"
 CFG=${CFG-$(printf 'front_touch=0\nrear_touch=0')}
 if [ -n "$CFG" ]; then printf '%s\n' "$CFG" > "$DATA/punisher.cfg"; fi
@@ -120,7 +123,7 @@ stop() {
     pkill -9 -f "$MATCH" 2>/dev/null
     sleep 1
     cp "$MAIN_CONF_SAVE" "$MAIN/config.yml"
-    rm -f "$DATA/input.txt" "$DATA/shot_now.txt" "$DATA/input_more.txt"
+    rm -f "$DATA/input.txt" "$DATA/shot_now.txt" "$DATA/input_more.txt" "$DATA/qa_autoplay.txt"
 }
 trap 'stop; exit 1' INT TERM
 
@@ -177,6 +180,8 @@ while [ $waited -lt $((TIMEOUT * 2)) ] && pgrep -f "$MATCH" > /dev/null; do
         now=$(date +%s); mt=$(stat -f %m "$DATA/punisher.log" 2>/dev/null || echo "$now")
         if [ $((now - mt)) -gt 120 ] || [ "$(stat -f %z "$LOG" 2>/dev/null || echo 0)" -gt 1000000000 ]; then
             echo "qa_vita3k: watchdog: the game's log stopped or Vita3K's stdout is huge: stopping it" >&2
+            # What every thread is doing (Vita3K names the host threads after the guest's): kept with the run.
+            for p in $(pgrep -f "$MATCH" | head -1); do sample "$p" 3 -file "$OUT/stall_sample.txt" >/dev/null 2>&1; done
             break
         fi
     fi

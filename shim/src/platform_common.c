@@ -133,9 +133,14 @@ static const char *input_file_poll(const char *script, Uint32 now)
  * "overlay=1|0" open or close the F10 overlay (desktop), "set=KEY=N" change a
  * setting (settings.c) as the overlay would,
  * "gyro=YAW/PITCH" a scripted turn of the console in rad/s (pad_input.c),
+ * "slaughter=MS" the game's black and white of a kill started, MS long (game_options.c),
  * "life=F" the player's health to F of its most (0..1, qa_life.c),
  * "mark=NAME" end the frame-time segment so far (logged) and start one named NAME,
+ * "wait=TEXT" hold the script until a log line holding TEXT is written (or "wait=TEXT@SECONDS": or
+ * that long has passed; default 600 s), "sleep=MS" hold it MS (the times of a wait-driven script
+ * are all 0: it follows the game, not a clock; tools/qa/chop2_autoplay.sh),
  * "quit" end the process (the profile written first). */
+static Uint32 qa_deadline;
 void platform_scripted_input(void)
 {
     static const char *script;
@@ -155,6 +160,12 @@ void platform_scripted_input(void)
             script = buf;
         }
 #endif
+        /* QA autoplay (qa_level.c): ux0:data/punisher/qa_autoplay.txt, its do= lines, are the script */
+        if (qa_autoplay_script()) {
+            static char qa_buf[16384];
+            snprintf(qa_buf, sizeof(qa_buf), "%s", qa_autoplay_script());
+            script = qa_buf;
+        }
         /* The fixed script first, then the file (its times restart from now). */
         if (script && input_more_path()) {
             snprintf(in_buf, sizeof(in_buf), "%s%s", script, script[0] && script[strlen(script) - 1] != ',' ? "," : "");
@@ -176,6 +187,11 @@ void platform_scripted_input(void)
         file_mode = input_more_path() != NULL;
     if (file_mode)
         script = input_file_poll(script, win32_tick_count() - t0);
+    if (qa_deadline && (!script || !*script) && win32_tick_count() - t0 >= qa_deadline) {   /* a script that ended or never will */
+        rt_log("[input] deadline reached: quit");
+        platform_shutdown();
+        exit(0);
+    }
     if ((!script || !*script) && !release_dik && !release_lmb)
         return;
     Uint32 now = win32_tick_count() - t0;
@@ -199,9 +215,24 @@ void platform_scripted_input(void)
             release_lmb = 0;
         }
     }
+    static int waiting;
+    static Uint32 wait_until, hold_until;
+    if (qa_deadline && now >= qa_deadline) {
+        rt_log("[input] deadline reached: quit");
+        platform_shutdown();
+        exit(0);
+    }
+    if (waiting) {
+        if (!g_log_wait_hit && now < wait_until)
+            return;
+        rt_log("[input] wait '%s' %s", g_log_wait, g_log_wait_hit ? "seen" : "timed out");
+        g_log_wait[0] = 0;
+        g_log_wait_hit = 0;
+        waiting = 0;
+    }
     while (script && *script && !release_dik && !release_lmb) {
         unsigned long at = strtoul(script, NULL, 10);
-        if (now < at)
+        if (now < at || now < hold_until)
             return;
         const char *act = strchr(script, ':');
         if (!act)
@@ -233,8 +264,43 @@ void platform_scripted_input(void)
             script = end ? end + 1 : NULL;
             continue;
         }
+        if (!strncmp(buf, "sleep=", 6)) {
+            hold_until = now + (Uint32)atoi(buf + 6);
+            script = end ? end + 1 : NULL;
+            continue;
+        }
+        if (!strncmp(buf, "arm=", 4)) {
+            /* listen for TEXT from now on (before the action that causes it), a "wait=@SEC" then waits for it */
+            snprintf(g_log_wait, sizeof(g_log_wait), "%s", buf + 4);
+            g_log_wait_hit = 0;
+            script = end ? end + 1 : NULL;
+            continue;
+        }
+        if (!strncmp(buf, "deadline=", 9)) {
+            qa_deadline = (Uint32)atoi(buf + 9) * 1000u;   /* the run ends (quit) this many seconds in, whatever it waits for */
+            script = end ? end + 1 : NULL;
+            continue;
+        }
+        if (!strncmp(buf, "wait=", 5)) {
+            const char *at_sign = strrchr(buf + 5, '@');
+            unsigned secs = at_sign ? (unsigned)atoi(at_sign + 1) : 600u;
+            size_t tl = at_sign ? (size_t)(at_sign - (buf + 5)) : strlen(buf + 5);
+            if (tl) {   /* "wait=@SEC": for the text "arm=" set */
+                snprintf(g_log_wait, sizeof(g_log_wait), "%.*s", (int)tl, buf + 5);
+                g_log_wait_hit = 0;
+            }
+            wait_until = now + secs * 1000u;
+            waiting = 1;
+            script = end ? end + 1 : NULL;
+            return;
+        }
         if (!strncmp(buf, "life=", 5)) {
             qa_life_set((float)atof(buf + 5));   /* the player's health, F of the most (qa_life.c) */
+            script = end ? end + 1 : NULL;
+            continue;
+        }
+        if (!strncmp(buf, "slaughter=", 10)) {
+            qa_slaughter_set(atoi(buf + 10));   /* slaughter mode's black and white, MS long (game_options.c) */
             script = end ? end + 1 : NULL;
             continue;
         }

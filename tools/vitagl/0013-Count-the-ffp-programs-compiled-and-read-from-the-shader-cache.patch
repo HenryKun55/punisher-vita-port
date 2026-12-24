@@ -1,0 +1,58 @@
+--- a/source/ffp.c
++++ b/source/ffp.c
+@@ -347,6 +347,17 @@
+ }
+ 
+ 
++// Load statistics of the ffp programs: [0] vertex compiled, [1] fragment compiled, [2] vertex read from
++// ux0:data/shader_cache, [3] fragment read from it, [4] us spent in the compiles, [5] us in the reads.
++// Read and reset by the application (vglFfpStats).
++static uint32_t ffp_stats[6];
++void vglFfpStats(uint32_t out[6]) {
++	for (int i = 0; i < 6; i++) {
++		out[i] = ffp_stats[i];
++		ffp_stats[i] = 0;
++	}
++}
++
+ // Messages of the shader compiler while ffp_failed_shader_dump recompiles a failed shader.
+ static char ffp_shark_msgs[4096];
+ static void ffp_shark_log(const char *msg, shark_log_level level, int line) {
+@@ -944,7 +955,9 @@
+ #else
+ 		sprintf(fname, "ux0:data/shader_cache/v%d/v/%08X-%d.gxp", SHADER_CACHE_MAGIC, vert_shader_mask, WVP_ON_GPU);
+ #endif
++		uint64_t ffp_t0 = sceKernelGetProcessTimeWide();
+ 		SceUID f = sceIoOpen(fname, SCE_O_RDONLY, 0777);
++		int ffp_hit = f >= 0;
+ 		if (f >= 0) {
+ 			// Gathering the precompiled shader from cache
+ 			uint32_t size = sceIoLseek(f, 0, SCE_SEEK_END);
+@@ -986,6 +999,8 @@
+ 			sceIoClose(f);
+ #endif
+ 		}
++		ffp_stats[ffp_hit ? 2 : 0]++;
++		ffp_stats[ffp_hit ? 5 : 4] += (uint32_t)(sceKernelGetProcessTimeWide() - ffp_t0);
+ 		sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, ffp_vertex_program, &ffp_vertex_program_id);
+ 		ffp_param_memo_reset(); // A new program may reuse a freed one's address
+ 		ffp_vertex_unif_buf_size = sceGxmProgramGetDefaultUniformBufferSize(ffp_vertex_program);
+@@ -1302,7 +1317,9 @@
+ 		sprintf(fname, "ux0:data/shader_cache/v%d/f/%08X-0000000000000000.gxp", SHADER_CACHE_MAGIC, frag_shader_mask);
+ #endif
+ #endif
++		uint64_t ffp_t0 = sceKernelGetProcessTimeWide();
+ 		SceUID f = sceIoOpen(fname, SCE_O_RDONLY, 0777);
++		int ffp_hit = f >= 0;
+ 		if (f >= 0) {
+ 			// Gathering the precompiled shader from cache
+ 			uint32_t size = sceIoLseek(f, 0, SCE_SEEK_END);
+@@ -1431,6 +1448,8 @@
+ 			sceIoClose(f);
+ #endif
+ 		}
++		ffp_stats[ffp_hit ? 3 : 1]++;
++		ffp_stats[ffp_hit ? 5 : 4] += (uint32_t)(sceKernelGetProcessTimeWide() - ffp_t0);
+ 		sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, ffp_fragment_program, &ffp_fragment_program_id);
+ 		ffp_fragment_unif_buf_size = sceGxmProgramGetDefaultUniformBufferSize(ffp_fragment_program);
+ 		if (ffp_fragment_unif_buf_size) {

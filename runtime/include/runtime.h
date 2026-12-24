@@ -122,5 +122,7 @@ int rt_skin_queues(void);   /* the skin hook queues its work (no inline write) *
 
 /* Game data directory (contains pun.exe and the game folders). */
 extern char g_game_dir[1024];
+extern char g_log_wait[128];
+extern volatile int g_log_wait_hit;
 
 #endif

@@ -16,7 +16,7 @@
  * in result.txt and in update.log.
  *
  * Ported from the author's OpenMoHAA Vita port (misc/vita/updater/updater.c there),
- * relicensed by its author under this repository's license (GPL-3.0). debugScreen*.c/h are the
+ * relicensed by its author under this repository's MIT license. debugScreen*.c/h are the
  * Vita SDK samples (PSPSDK BSD license, see debugScreenFont.c).
  */
 #include <psp2/appmgr.h>

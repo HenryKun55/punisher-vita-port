@@ -50,6 +50,19 @@ static uintptr_t self_id(void)
 }
 static uintptr_t main_thread, jn_thread;
 
+/* The (a, b) arguments of the inline host calls the checking thread makes in one leg
+ * (d3d_fast_tex, ...): the native leg must make the same sequence. */
+static uint32_t hlog[2][64][2];
+static unsigned hlog_n[2], hlog_leg;
+void rt_dt_hostlog(uint32_t a, uint32_t b)
+{
+    if (self_id() == jn_thread && hlog_n[hlog_leg] < 64u) {
+        hlog[hlog_leg][hlog_n[hlog_leg]][0] = a;
+        hlog[hlog_leg][hlog_n[hlog_leg]][1] = b;
+        hlog_n[hlog_leg]++;
+    }
+}
+
 int rt_dt_hostcall(void)
 {
     if (self_id() == jn_thread)
@@ -244,6 +257,8 @@ int rt_difftest(uint32_t addr, RtNativeFn fn, Ctx *c, uint32_t esp, uint32_t ecx
     const uint32_t imports0 = rt_dt_imports;
     skip_addr = addr;
     jn_thread = self_id();
+    hlog_leg = 0;
+    hlog_n[0] = hlog_n[1] = 0;
     rt_jn_on = 1;
     const uint64_t rr = rt_call_indirect(c, addr, esp, ecx, eax);
     rt_jn_on = 0;
@@ -273,7 +288,10 @@ int rt_difftest(uint32_t addr, RtNativeFn fn, Ctx *c, uint32_t esp, uint32_t ecx
 
     /* 3. Native. */
     uint64_t rn;
-    if (!fn(c, esp, ecx, eax, &rn)) {
+    hlog_leg = 1;
+    const int took = fn(c, esp, ecx, eax, &rn);
+    hlog_leg = 0;
+    if (!took) {
         /* Declined: put the recompiled result back. */
         for (uint32_t i = 0; i <= fbmask; i++)
             if (fb[i].addr)
@@ -305,6 +323,10 @@ int rt_difftest(uint32_t addr, RtNativeFn fn, Ctx *c, uint32_t esp, uint32_t ecx
     const uint32_t new_esp = (uint32_t)(rr >> 32), args_hi = new_esp + 0x40u;
     static const int saved[] = { 3, 5, 6, 7 };
     static const char *const rname[] = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };
+    if (hlog_n[0] != hlog_n[1] || memcmp(hlog[0], hlog[1], hlog_n[0] * sizeof hlog[0][0])) {
+        bad = 1;
+        snprintf(what, sizeof(what), "host calls: %u, recompiled %u (or other arguments)", hlog_n[1], hlog_n[0]);
+    }
     for (int k = 0; k < 4 && !bad; k++)
         if (c->r[saved[k]] != cr.r[saved[k]]) {
             bad = 1;

@@ -585,3 +585,156 @@ Gotcha: gen.py's spill pass (`CSPILL`) skips registers unchanged since the last 
 inside only one branch left the context stale for the next generic call, which reloaded an old ebx (the game then read
 a float as a pointer: Vita3K "MemoryRead: invalid read", a loop of them, tens of GB of stdout). The spill goes before the
 branch. When a run hangs, kill it: Vita3K's stdout (`$TMPDIR/pun_qa_v*`) grows without bound.
+
+### Render thread: what was tried after the COM paths, and what is left (#25)
+
+Measured in Vita3K (444 MHz model), mission 9: ~1270-1460 GL draws and ~0.6-1M vertices a frame, render thread
+24-28 ms. Per GL draw the driver (vitaGL + GXM: `sceGxmDraw`, `sceGxmSetVertexStream`, `reload_ffp_shaders`,
+`apply_states`) costs ~7 us, packing ~4.5 ms a frame in all.
+
+Why the batches close (counter on the render thread's state commands, per frame, mission 9 / mission 8):
+
+| cause | mission 9 | mission 8 |
+|---|---|---|
+| texture / stage change (real: only ~21 of ~860 equal the stages drawn with) | 860-1015 | 420-470 |
+| world matrix alone | 190-240 (~16 %) | 620-710 (~45 %) |
+| render states | ~135 | ~260 |
+
+- **Render-state filter** (a snapshot equal to the one being drawn with does not close the batch): 133 of the 134
+  closures by render state were equal states, yet A/B (`rs_filter` 0/1, two rounds of 9, 8, 4) showed no gain; mission
+  4 (a fixed scene) drew the same 660 GL draws, 11.54 ms. The equal state comes in the same snapshot as a texture or a
+  world change, which closes the batch anyway. Not kept.
+- **Merging draws of another world (bake the world into the vertices)**: only the "world alone" closures can merge,
+  ~200 draws x ~7 us = **~1.4 ms** at most in mission 9 (not the >3 ms the work was worth), less the cost of packing
+  again from the guest (the resident ranges sit in GPU memory, slow to read) and of baking the normals; and
+  world*view*proj in another order changes the last bits of depth (z-fighting). Mission 8 would give ~5 ms at most,
+  but it is the game thread that sets its pace. Not done.
+- What is left, each big: a native GXM backend (the ~7 us a draw and part of the 4.5 ms of packing; weeks of work and
+  every state path to prove identical) and texture atlases/arrays (the 860 texture changes a frame; the game binds
+  textures by itself, so the atlas would have to be built behind its back). Both wait for console logs that show which
+  thread holds the frame there.
+- Kept: NEON pack of the objects' layout (pack_guest_to 2.42 -> 2.19 ms a frame). `reload_ffp_shaders` lives in
+  vitaGL and was not touched.
+
+## Stability sweep, three cores (#25)
+
+The console without CapUnlocker has three application cores: the game on 0, the render thread on 1, the skinning worker
+on 2, and the movies and sound share core 2 with it (`core3=0` in punisher.cfg forces this where the fourth core would
+be taken; `platform_vita.c`). In Vita3K: `CORES=3 CFG_EXTRA="core3=0" LABEL=st3 tools/qa/vita_bench.sh 0 1 ... 15`
+(444 MHz, the watchdogs on, `tools/qa/stability_log.py` for the memory/warning columns).
+
+| missions | result |
+|---|---|
+| 0-15 (all 16) | played to the end of the script; **30 fps** in each (p50 33.2-33.7 ms; m5, m8 and m9 have p95 62-84 ms on a loaded host) |
+| memory | newlib 185-187 MB in use of the 272 MB heap (room left ~90 MB, the same in every mission: the heap is not growing in play); system main memory free after vitaGL 24 MB, never lower |
+| `MALLOC FAILED`, `thread creation failed`, fatal, invalid reads | none in any of the 16 logs |
+| skin worker | the game thread's wait for it: median 0 ms a frame, worst second 9.8-10.8 ms (m4, m8, m9: the fights); never a stall |
+
+What this does not show: Vita3K does not model the console's memory pools (vitaGL's `cdram` reads 1-2 GB there) nor its real core
+sharing (one guest thread runs on a host core of its own), so the console's crash in the jungle with three cores is not
+reproduced here. One run (an A/B round, m4, eight cores) stopped logging for 2 min and the watchdog ended it; it ran a test build
+and has not come back in any of the later runs (16 missions, mission 4 four times). The watchdogs now sample the stalled
+Vita3K's threads (`stall_sample.txt`, `sample(1)`; Vita3K names its host threads after the guest's) before stopping it.
+
+### Game thread, second pass (#28)
+
+Baseline (444 MHz model, the bench of #25, game thread ms/frame): mission 4 17.98, mission 9 21.30, mission 14 17.09. The
+profile is flat: the game's render-state wrappers (0x517D60, 0x519670, 0x51ADC0, 0x51D470) ~25 % of mission 9, the D3D shim
+~7 of 20.7 ms, mission 4 the three tree walkers (~2.1 ms) and 0x529800 (1.1 ms, a 48-byte `rep movsd` per bone matrix).
+Missions 14's scene differs from run to run (255-654 draws), so only 4 and 9 (same draws) compare.
+
+| change | measured |
+|---|---|
+| SetRenderState / SetTextureStageState skipped inline when the device holds the value (gen.py FAST_COM, `g_d3d_rs`, `g_d3d_tss_hit`); the COM fast paths no longer spill (QSPILL/QRELOAD) | set_tss 0.54 -> 0.14, d3d_fast_tss 0.16 -> 0.03, d3d_fast_rs 0.15 -> 0.03 ms/frame (mission 9) |
+| hook of 0x519670 decided by a guard in the function (`HOOK_GUARDS`) | pun_tex_bind 0.18-0.31 -> 0 |
+| SetTransform: NEON compare, copy inline, matrix read in place | set_transform + xform ~0.4 -> ~0.1 (mission 9) |
+| **total** | mission 9 21.30 -> 19.04-19.23 (same 1896 draws), mission 4 17.98 -> 17.66 |
+
+Proof: the skip is exactly set_render_state / set_tss doing nothing (the hit table is written by set_tss after the state
+holds the value and cleared with the state in render_gl.c; a state block's recording turns the fast paths off); draws and
+GPU draws equal in the runs of missions 4 and 9; no crash in missions 0, 4, 8, 9 (three runs) and 14. QSPILL is the
+branch-safe spill: the register spill sits only in the generic way, and QRELOAD leaves the dirty set as before the call
+plus eax/esp, so the pass that skips spills of unchanged registers stays right.
+
+Not done (each ~0.3-1 ms, the profile is flat): natives of the three tree walkers (x87 interpreters), of the state wrappers
+(difftest does not cover host calls), callee-saved registers across calls.
+
+## Loading (task 27)
+
+Measured in Vita3K (444 MHz model, `tools/qa/vita_mission.sh`, `tools/qa/vita_prof.py`); the
+console's own card I/O is not modelled there, so the log counts bytes and calls (`io:` line every 5 s).
+
+**Boot to the intro movie** (log time of the BinkOpen of intro.bik): 11.3 s -> 7.0 s.
+- Our opening (vita_splash.c) is played in 2.5 s instead of 6.6 s (same choreography, any button skips).
+- The game's own logo hold, f_004DDA80: after its set-up a loop reads the clock until 8 s have gone
+  by since the start (`cmp eax, 0x1F40` at 0x4DDCF4), 1.6 million calls to 0x005258C0 in 5 s, nothing
+  loaded meanwhile. BLOCK_HOOKS 0x4DDCE1 (`pun_logo_hold`, game_options.c) holds 2.5 s on the Vita
+  instead, any button ends it; the PC keeps 8 s. The intro movie itself already ends with Start/Circle
+  (DIK_ESCAPE) or with `skip_intro`.
+
+**Where a mission's load goes** (mission 0, game thread, 2.4-2.9 s of CPU per 3.5-4 s load window):
+inflate_fast 23-28 %, zlib's scalar adler32 5-6 %, the game's strstr (f_005DAD60) ~6 %, its text
+scanners (f_005261E0 / f_00526170) ~6 %, vtable calls of the table loaders ~6 %; textures and the
+render thread are small. I/O is not the cost: START -> gameplay reads ~15 MB in ~230 system reads, no
+small reads.
+
+**Shaders, the first seconds of a mission**: vitaGL compiles each fixed-function program with the shader
+compiler (shark) the first time its state appears: 100-770 ms each, bursts of 1.0-1.9 s in one frame at
+START MISSION and between the cutscenes. Mission 0 from an empty cache: 24 programs, 6.3 s of compiles in
+10 frames. Patches 0013/0014 (tools/vitagl): `shaders:` log lines per frame (compiled / read, ms), the cache in
+`ux0:data/punisher/shaders/v29-<hash>/` (the hash of vitaGL's ffp sources, so changed sources never read old
+programs) and a read-only second place `app0:shaders` in the package. `tools/qa/vita_shaders.sh collect`
+runs the 16 missions' scripts from an empty cache and `pack` copies the programs to platform/vita/shaders
+(CMake puts them in the vpk). With the package (card folder empty) or the card's cache: 0 compiles, 24
+reads of 0.5-5 ms. All 16 mission scripts (menus, cutscenes, play) then ran with 0 compiles. Not covered: programs that
+only other options make (fog, other texture-stage states): they compile once and are kept on the card.
+
+**CPU of a load (second pass)**: game thread, 444 MHz model, two 4 s load windows after START MISSION
+(mission 0): 2401 ms and 3029 ms. Two text-parser costs were native-ised (runtime/src/native_text.c):
+the game's `strstr` (f_005DAD60, PATCH: strchr for the first byte + memcmp; ~194 -> ~55 ms) and the
+comment scanner (f_00526170, NATIVE: memchr jumps over a 3-state machine; ~170 -> ~8 ms). Together
+2155 ms and 2770 ms (-0.25 s per load window); alone each is under 0.2 s, so they count as one change.
+Proof: tools/test/native_text_test.c (200k comment cases and 300k strstr cases against the original
+loop / libc, 0 mismatches) and the PUN_DIFFTEST build on mission 0 (333 and 437 checked calls, 0 differ).
+Discarded (under 0.2 s per load): adler32 NEON (~150 ms in the window, zlib's own checksum) and skipping
+the zlib checksum. inflate (~670 ms, the biggest) not touched: a safe version needs the streaming
+z_stream state to be kept between the game's 16 KiB pieces.
+
+### Game thread, third pass: missions 14, 1, 7 (#28)
+
+Profile (Vita3K, 444 MHz model, game thread ms/frame, main as of `8669bac`): mission 14 20.9 (16-21 by scene), mission 1
+16.3, mission 7 15.5, flat again. The tree walkers (0x55A470, 0x589CD0, 0x57ECA0) are 1.8 / 1.1 / 1.2 ms, f_00529800 0.3-0.6.
+
+- **Tree walkers, tried and dropped.** A locals.py variant with no entry preloads and per-return stores of only the written
+  slots passed the difftest (0 differ in 23-48 thousand checks each) but measured the same on Vita3K (0.79/0.70/0.59 ->
+  0.75/0.70/0.59 ms): the cost is the interpretation (~3300 instructions a call, ~75 calls a frame), not the frame
+  set-up. Natives of the three (x87 interpreters of ~1000 instructions each) would save ~0.4-0.6 ms; not done.
+- **Path-search heap, native (`runtime/src/native_heap.c`).** 0x5552F0 (sift-down), 0x555450 (push), 0x555490 (update),
+  with the sift-up block 0x5553C0 they jump to: a binary min-heap (size +8, pointer array +0x24, key = floats +0x84 +
+  +0x8C, index +0xAC). Pure, no host call, so the difftest covers it: 1115 checks in mission 14 and 5300 in mission 1,
+  0 differ (eax only: the x87 status word the guest leaves, dead at the call sites). The sift-down compares the right
+  child with the left key rounded to a float, as the guest's float store does. Mission 14 (~2.2 ms in the 0x555xxx family):
+  sift_down+sift_up ~0.5 ms now against 0.7 for 0x5552F0 alone and the push/update wrappers.
+- **Hooks run before the register locals are loaded** (gen.py `wrap`): a native that takes over skips the prologue's
+  loads of c->r. (Natives: mat4_mul, vec4_mat4, inflate, heap.)
+- **Difftest: log of inline host calls** (`rt_dt_hostlog`, d3d_fast_tex): both legs must make the same sequence of
+  calls with the same arguments, so a native that ends in a host call can be proven too.
+- **Texture bind 0x519670, tried and dropped.** A native of the whole function (lookup of the animated frame 0x50BDC0,
+  table 0x50C1D0, SetTexture through d3d_fast_tex): 2.2 million checks in mission 1, 0 differ, same host call sequence;
+  on Vita3K 0.50 -> 0.54 ms (m1), no gain: ~3700 calls a frame at ~60 instructions each, mostly "same texture, nothing
+  to do". Not kept.
+- Not looked at further: the state wrappers 0x51ADC0 / 0x51D470 / 0x517D60 (0.2-0.4 ms each, flat inside).
+
+Regression with the final build: mission 9 three times (18.96, 19.38, ok), 0 (9.9-13.5, scene), 4 (17.64), 8, 14, all
+to `13_end.png`, no "invalid read" / FATAL / MALLOC FAILED. (One mission 4 run ended early with the log cut mid-line and
+no error; the rerun passed.)
+
+**Slaughter freeze (0.4.0, found with the per-thread PC profile)**: on the console the game stopped for good when a
+slaughter kill started. The render thread spun at 100 % in `name_slot` (render_queue.c): `bk_draw`'s Vita-only branch
+for pending render targets (`n_pend`) called `rq_tex_name(stage.tex)` for every stage with a texture, and the
+slaughter tint's stage without a texture has `tex = DRAW_STAGE_PLAIN` (0xFFFFFFFF); `name_slot` doubled its 32-bit
+capacity until it wrapped to 0 and never left the loop, the game thread waited for the render thread. The Mac never
+runs that branch (so its QA passed). Fix: that branch skips DRAW_STAGE_PLAIN, and `rq_tex_name`/`rq_buf_name` ignore a
+name over 0x01000000 (one log line). Reproduce: `SLAUGHTER_MS=6000 tools/qa/vita_mission.sh 0` (the game's black and
+white fade by the QA hook, game_options.c) froze in Vita3K 6 of 6 times before, 0 of 1 after (16 shots, the fade dark
+and grey in 11_slaughter_bw). Not the shader cache, not rprof.

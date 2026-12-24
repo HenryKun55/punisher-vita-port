@@ -60,6 +60,10 @@ void rt_log_sync(void)
     pthread_mutex_unlock(&log_lock);
 }
 
+/* The input script's "wait=TEXT": the next log line holding TEXT (platform_common.c). */
+char g_log_wait[128];
+volatile int g_log_wait_hit;
+
 void rt_log(const char *fmt, ...)
 {
     char line[2048];
@@ -67,6 +71,8 @@ void rt_log(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
+    if (g_log_wait[0] && strstr(line, g_log_wait))
+        g_log_wait_hit = 1;
     double t = log_time();
     pthread_mutex_lock(&log_lock);
 #if !defined(__vita__)

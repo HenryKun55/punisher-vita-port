@@ -51,6 +51,8 @@ static const char *audio_device_names[MAX_AUDIO_DEVICES + 1] = { "Default", "Dev
                                                                   "Device 8" };
 static const int gore_values[] = { 0, 1 };
 static const char *const gore_names[] = { "Original", "Gore patch" };
+static const int exec_filter_values[] = { 0, 1 };
+static const char *const exec_filter_names[] = { "Black & white", "Colour" };
 static const int onoff_values[] = { 0, 1 };
 static const char *const onoff_names[] = { "Off", "On" };
 
@@ -192,6 +194,8 @@ static SettingOption options[] = {
       &g_settings.mods, 0, 1, 0, SWITCH, RESTART, 1, ALL },
     { "skip_intro", "General", "Skip intro", "Start without the intro movie (28 s).",
       &g_settings.skip_intro, 0, 1, 0, SWITCH, RESTART, 0, ALL },
+    { "execution_filter", "General", "Execution filter", "The game turns the screen black and white during executions (quick kills, interrogations, slaughter kills); Colour leaves them in colour, as the PC patch \"No Black & White\" does.",
+      &g_settings.execution_colour, 0, 1, 0, CHOICES(exec_filter_values, exec_filter_names), LIVE, 0, ALL },
     { "pause_on_focus_loss", "General", "Pause on focus loss", "Pause the game and its sound in the background.",
       &g_settings.pause_on_focus_loss, 0, 1, 0, SWITCH, LIVE, 1, DESKTOP },
 };

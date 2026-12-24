@@ -54,8 +54,9 @@ enum { DIAG_NONE, DIAG_NO_BATCH, DIAG_NO_CULL, DIAG_FLIP_ZREMAP, DIAG_NO_SCREEN,
        DIAG_COUNT };
 
 /* A texture stage as the draw uses it. */
+#define DRAW_STAGE_PLAIN 0xFFFFFFFFu   /* DrawStage.tex: a stage that runs without a texture (D3D8 does) */
 typedef struct DrawStage {
-    GLuint tex;                 /* 0: stage disabled */
+    GLuint tex;                 /* 0: stage disabled; DRAW_STAGE_PLAIN: no texture, colours only */
     uint32_t colorop, colorarg1, colorarg2, alphaop, alphaarg1, alphaarg2;
     int sampler;                /* send the sampler state below (it changed for this texture) */
     GLint minf, magf, wrap_s, wrap_t, max_level;

@@ -144,6 +144,7 @@ while [ "$r" -lt "${ROUNDS:-1}" ]; do   # ROUNDS=n: the fight n times (a longer 
     send key+11; sleep 4; send key-11; sleep 0.3
     shot 10_turned
     key 0F 3
+    if [ -n "${SLAUGHTER_MS:-}" ]; then send "slaughter=$SLAUGHTER_MS"; sleep 2; shot 11_slaughter_bw; fi   # the kill's black and white (game_options.c)
     shot 11_slaughter
     for i in 1 2 3 4; do send lmb; sleep 0.6; done
     shot 12_slaughter_fire
@@ -155,5 +156,5 @@ sleep 1; send mark=end; sleep 1; send quit
 wait "$RUN"
 trap - EXIT INT TERM
 tail -2 "$OUT/qa_vita3k.txt"
-"${QA_PY:-$QA_ROOT/.venv/bin/python}" \
+"${QA_PY:-$ROOT/.venv/bin/python}" \
     "$ROOT/tools/qa/contact_sheet.py" "$OUT"

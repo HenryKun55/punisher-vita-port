@@ -30,6 +30,7 @@
 #endif
 /* Every gl* call below goes through the render thread's recorder. */
 #include "render_queue.h"
+#include "rprof.h"
 #include "render_backend.h"
 
 RenderState g_rs;
@@ -1615,6 +1616,18 @@ static void send_lights(void)
     rq_end_fast();
 }
 
+/* A stage with no texture runs (as in D3D8) only when its colour does not read the texture. */
+static int stage_runs_plain(const StageState *st)
+{
+    const uint32_t op = st->colorop;
+    if (op < 2u || op > 10u)
+        return 0;
+    const int a1 = op != 3u, a2 = op != 2u;   /* the arguments the operation reads */
+    if ((a1 && (st->colorarg1 & 0xFu) == 2u) || (a2 && (st->colorarg2 & 0xFu) == 2u))
+        return 0;
+    return 1;
+}
+
 /* The draw's texture stages: textures uploaded (and bound names), combiner
  * inputs, and the sampler state where it changed for the texture. */
 static void stages_for_draw(DrawStage *out)
@@ -1627,6 +1640,17 @@ static void stages_for_draw(DrawStage *out)
         if (st->colorop == 1u || (i > 0 && active < i) || !st->texture) {
             ds->tex = 0;
             ds->sampler = 0;
+            if (i > 0 && active == i && st->colorop != 1u && !st->texture && stage_runs_plain(st)) {
+                /* D3D8 runs a stage without a texture on the diffuse colour, the factor and the
+                 * previous stage (the game's fixed-function slaughter tint is such a stage). */
+                ds->tex = DRAW_STAGE_PLAIN;
+                ds->colorop = st->colorop;
+                ds->colorarg1 = st->colorarg1;
+                ds->colorarg2 = st->colorarg2;
+                ds->alphaop = 2u;       /* the alpha goes through as it came */
+                ds->alphaarg1 = 1u;
+                ds->alphaarg2 = 1u;
+            }
             continue;
         }
         active++;
@@ -1854,6 +1878,27 @@ static uint32_t arena_frame_number(void)
     return rq_on ? g_frame_serial : vglGetFrameNumber();
 }
 
+/* How fast the CPU reads and writes a block: logged once for ordinary memory and for the
+ * vertex arena (GPU memory), to see whether reading what the render thread packed is slow. */
+static void mem_probe(const char *name, void *mem)
+{
+    volatile uint32_t *p = mem;
+    const uint32_t n = 65536u;   /* 256 KiB */
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < n; i++)
+        p[i] = i;
+    uint64_t t0 = rp_now_always();
+    for (uint32_t i = 0; i < n; i++)
+        p[i] = i * 3u;
+    const uint64_t tw = rp_now_always() - t0;
+    t0 = rp_now_always();
+    for (uint32_t i = 0; i < n; i++)
+        sum += p[i];
+    const uint64_t tr = rp_now_always() - t0;
+    rt_log("render: memory speed, %s: write %.0f MB/s, read %.0f MB/s (32-bit accesses, sum %u)", name,
+           256.0 / 1024.0 / ((double)(tw ? tw : 1) / 1e6), 256.0 / 1024.0 / ((double)(tr ? tr : 1) / 1e6), sum);
+}
+
 static int arena_ready(void)
 {
     if (arena_state == 0) {
@@ -1865,6 +1910,14 @@ static int arena_ready(void)
                 rt_log("render: no GPU memory for the vertex arena; using client arrays");
                 return 0;
             }
+        }
+        {
+            void *ord = malloc(262144u);
+            if (ord) {
+                mem_probe("malloc", ord);
+                free(ord);
+            }
+            mem_probe("vertex arena", arena_vtx[0]);
         }
         arena_vbo = rq_gen_buffer_fresh();
         arena_ibo = rq_gen_buffer_fresh();

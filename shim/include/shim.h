@@ -46,5 +46,11 @@ extern char g_cd_dir[1024];
 
 /* QA: the player's health to f of its most at the next HUD drawing (qa_life.c). */
 void qa_life_set(float f);
+void qa_slaughter_set(int ms);
+/* QA autoplay (qa_level.c): the file ux0:data/punisher/qa_autoplay.txt, off when absent. */
+int qa_autoplay_active(void);
+const char *qa_autoplay_script(void);
+int qa_god(void);
+int qa_profiles_path(const char *root, const char *rest, char *out, size_t out_size);
 
 #endif

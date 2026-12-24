@@ -1932,7 +1932,7 @@ static void set_transform(uint32_t type, const float *m16)
     if (m && rt_differ_small(m, m16, 64)) {
         render_state_changing();
         g_rs_parts |= m == g_rs.world ? RS_PART_WORLD : RS_PART_XF;
-        memcpy(m, m16, 64);
+        rt_move_small((uint8_t *)m, (const uint8_t *)m16, 64);   /* inline: the library's memcpy is a call */
         if (m == g_rs.view)
             g_light_serial++;
     }
@@ -2225,8 +2225,12 @@ static uint32_t *tss_slot(StageState *st, uint32_t type)
 
 static void set_tss(uint32_t stage, uint32_t type, uint32_t value)
 {
-    if (stage < 8u && type < 29u)
+    if (stage < 8u && type < 29u) {
         dev.tex_tss[stage][type] = value;
+        /* From here the state holds this value (set below, or already there): the generated code's
+         * inline check (gen.py FAST_COM) may skip the next call with it. */
+        g_rs.tss_hit[stage][type] = value | (1ull << 32);
+    }
     if (stage >= MAX_STAGES)
         return;
     uint32_t v = value;
@@ -2336,6 +2340,8 @@ typedef struct StateBlock {
 #define MAX_BLOCKS 4096u
 static StateBlock *blocks[MAX_BLOCKS];
 static StateBlock *recording;
+/* While a state block records, SetRenderState and SetTextureStageState must reach the thunk path. */
+static uint32_t fast_rs_real = 0xFFFFFFFFu, fast_tss_real = 0xFFFFFFFFu;
 
 static SbEntry *sb_slot(StateBlock *b, uint8_t op, uint32_t a, uint32_t bb)
 {
@@ -2418,6 +2424,7 @@ static uint32_t sb_add(StateBlock *b)
 static void dev_BeginStateBlock(Ctx *c)
 {
     recording = calloc(1, sizeof(StateBlock));
+    g_fast_rs = g_fast_tss = 0xFFFFFFFFu;   /* recorded through the thunk path, not skipped inline */
     ok_ret(c, 1);
 }
 
@@ -2425,6 +2432,8 @@ static void dev_EndStateBlock(Ctx *c)
 {
     uint32_t h = recording ? sb_add(recording) : 0u;
     recording = NULL;
+    g_fast_rs = fast_rs_real;
+    g_fast_tss = fast_tss_real;
     WR32(ARG(1), h);
     ok_ret(c, 2);
 }
@@ -2546,6 +2555,10 @@ static void dev_LightEnable(Ctx *c)
 }
 
 uint32_t g_fast_rs = 0xFFFFFFFFu, g_fast_tss = 0xFFFFFFFFu;
+/* What the generated code's inline checks read (recomp.h): the render states and the
+ * stage states known to hold a value. */
+uint32_t *const g_d3d_rs = g_rs.rs;
+uint64_t *const g_d3d_tss_hit = &g_rs.tss_hit[0][0];
 
 void d3d_fast_rs(uint32_t state, uint32_t value)
 {
@@ -2566,8 +2579,15 @@ void d3d_fast_tss(uint32_t stage, uint32_t type, uint32_t value)
 uint32_t g_fast_stream = 0xFFFFFFFFu, g_fast_tex = 0xFFFFFFFFu, g_fast_xform = 0xFFFFFFFFu,
          g_fast_indices = 0xFFFFFFFFu, g_fast_vshader = 0xFFFFFFFFu;
 
+#if defined(PUN_DIFFTEST)
+void rt_dt_hostlog(uint32_t a, uint32_t b);
+#define DT_HOSTLOG(a, b) rt_dt_hostlog((a), (b))
+#else
+#define DT_HOSTLOG(a, b) ((void)0)
+#endif
 void d3d_fast_tex(uint32_t stage, uint32_t tex)
 {
+    DT_HOSTLOG(stage, tex);
     if (recording)
         sb_slot(recording, SB_TEX, stage, 0)->c = tex;
     else
@@ -2580,9 +2600,7 @@ void d3d_fast_xform(uint32_t type, uint32_t matrix)
         SbEntry *e = sb_slot(recording, SB_XFORM, type, 0);
         memcpy(e->data, gptr(matrix), 64);
     } else {
-        float m[16];
-        memcpy(m, gptr(matrix), 64);
-        set_transform(type, m);
+        set_transform(type, (const float *)gptr(matrix));   /* read in place: only compared and copied */
     }
 }
 
@@ -3553,8 +3571,8 @@ SHIM(d3d8, Direct3DCreate8)
     if (!d3d_obj) {
         d3d_vtbl = com_vtable("IDirect3D8", d3d_methods, COUNT(d3d_methods));
         dev_vtbl = com_vtable("IDirect3DDevice8", dev_methods, COUNT(dev_methods));
-        g_fast_rs = RD32(dev_vtbl + 0xC8u);
-        g_fast_tss = RD32(dev_vtbl + 0xFCu);
+        g_fast_rs = fast_rs_real = RD32(dev_vtbl + 0xC8u);
+        g_fast_tss = fast_tss_real = RD32(dev_vtbl + 0xFCu);
         g_fast_stream = RD32(dev_vtbl + 0x14Cu);
         g_fast_tex = RD32(dev_vtbl + 0xF4u);
         g_fast_xform = RD32(dev_vtbl + 0x94u);

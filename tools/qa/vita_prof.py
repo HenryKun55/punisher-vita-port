@@ -13,7 +13,7 @@ in between (the log's "frametime 10s" lines, interpolated).
           (sets VITA3K_PROFILE, MHZ/CORES are the caller's environment; <out> must not
           be the QA script's own out dir, which tools/qa/vita_mission.sh empties first)
   report: tools/qa/vita_prof.py report <out dir> <elf> [--mark gameplay] [--from 10]
-          [--to 40] [--mhz 240] [--top 40] [--thread game|render|all] [--callers SYMBOL] [--lines SYMBOL]
+          [--to 40] [--mhz 240] [--top 40] [--thread game|render|all] [--callers SYMBOL] [--lines SYMBOL] [--total 1: ms of the window, for a load]
 
 ms/frame "at MHZ" = instructions / frames / (MHZ * 1000): Vita3K's model is one
 instruction per cycle; HLE calls are billed at their import stub.
@@ -103,7 +103,7 @@ def symbols(elf):
 
 
 def report(out, elf, mark='gameplay', t_from=10.0, t_to=40.0, mhz=240.0, top=40, which='game', callers=None,
-           lines=None):
+           lines=None, total=0):
     log = os.path.join(out, 'punisher.log')
     if not os.path.exists(log):
         log = os.path.join(DATA, 'punisher.log')
@@ -142,6 +142,8 @@ def report(out, elf, mark='gameplay', t_from=10.0, t_to=40.0, mhz=240.0, top=40,
     a = min(snaps, key=lambda s: abs(s[0] - want_a))
     b = min(snaps, key=lambda s: abs(s[0] - want_b))
     frames = frames_at(b[0]) - frames_at(a[0])
+    if total:
+        frames = 1   # --total 1: ms of the whole window (a load), not per frame
     pa = load_prof(os.path.join(out, 'snaps', a[1]))
     pb = load_prof(os.path.join(out, 'snaps', b[1]))
     diff = {k: v - pa.get(k, 0) for k, v in pb.items() if v - pa.get(k, 0) > 0}
@@ -208,7 +210,7 @@ def report(out, elf, mark='gameplay', t_from=10.0, t_to=40.0, mhz=240.0, top=40,
         tot = sum(fs.values())
         if tot * scale < 0.3:
             continue
-        print('thread %d (%s): %.2f ms/frame at %d MHz' % (t, names_t[t], tot * scale, mhz))
+        print('thread %d (%s): %.2f ms%s at %d MHz' % (t, names_t[t], tot * scale, '' if total else '/frame', mhz))
         if which != 'all' and names_t[t] != which:
             continue
         for s, w in sorted(fs.items(), key=lambda x: -x[1])[:top]:
@@ -224,7 +226,7 @@ def main():
         args = sys.argv[4:]
         conv = {'--mark': ('mark', str), '--from': ('t_from', float), '--to': ('t_to', float),
                 '--mhz': ('mhz', float), '--top': ('top', int), '--thread': ('which', str),
-                '--callers': ('callers', str), '--lines': ('lines', str)}
+                '--callers': ('callers', str), '--lines': ('lines', str), '--total': ('total', int)}
         for k, v in zip(args[::2], args[1::2]):
             kw[conv[k][0]] = conv[k][1](v)
         report(sys.argv[2], sys.argv[3], **kw)

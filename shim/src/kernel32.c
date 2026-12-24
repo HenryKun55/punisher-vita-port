@@ -117,6 +117,9 @@ void win_path_to_host(const char *win, char *out, size_t out_size)
         rest++;
     if (rest[0] == '.' && rest[1] == '/')
         rest += 2;
+    /* QA autoplay: its own profiles folder (qa_level.c) */
+    if (root == g_game_dir && qa_profiles_path(root, rest, out, out_size))
+        return;
     /* A mod's file first (mods are laid out like the game, dvd_pc/data/..., whatever the install). */
     if (root == g_game_dir) {
         char mod[1100];
@@ -430,6 +433,11 @@ SHIM(kernel32, VirtualFree)
 
 /* ---- files -------------------------------------------------------------- */
 
+/* Load statistics (logged with the "io:" line): system calls the reads end up as. */
+static volatile uint32_t io_sys_reads, io_small_reads, io_seeks, io_opens;
+static volatile uint64_t io_sys_bytes;
+
+
 SHIM(kernel32, CreateFileA)
 {
     const char *win = gstr(ARG(0));
@@ -471,7 +479,10 @@ SHIM(kernel32, CreateFileA)
     }
     if (rw)
         rt_log("CreateFileA(%s, write, disp %u) -> %s", win, disp, path);
+    else if (strstr(win, "shipping"))   /* a level's packfile: which level loaded (QA autoplay) */
+        rt_log("CreateFileA(%s) -> %s", win, path);
     g_bench_ctr.file_opens++;
+    io_opens++;
     uint32_t h = handle_new(H_FILE);
     handle_get(h, H_FILE)->fd = fd;
     win32_set_last_error(0);
@@ -519,6 +530,9 @@ static int pf_thread(void *unused)
         pf_head++;
         SDL_UnlockMutex(pf_lock);
         ssize_t got = pread(p->fd, p->data, READ_AHEAD, p->base);
+        io_sys_reads++;
+        if (got > 0)
+            io_sys_bytes += (uint64_t)got;
         SDL_LockMutex(pf_lock);
         p->len = got;
         p->state = 2;
@@ -636,6 +650,9 @@ static ssize_t rb_read(HandleObj *o, uint8_t *dst, uint32_t n)
             b->fd_at = lseek(o->fd, b->cur, SEEK_SET);
         if (n >= READ_AHEAD) {   /* big reads go straight through */
             ssize_t got = read(o->fd, dst, n);
+            io_sys_reads++;
+            if (got > 0)
+                io_sys_bytes += (uint64_t)got;
             if (got < 0) {
                 b->fd_at = -1;
                 return total ? total : got;
@@ -659,6 +676,9 @@ static ssize_t rb_read(HandleObj *o, uint8_t *dst, uint32_t n)
             if (b->fd_at != b->cur)
                 b->fd_at = lseek(o->fd, b->cur, SEEK_SET);
             got = read(o->fd, b->data, READ_AHEAD);
+            io_sys_reads++;
+            if (got > 0)
+                io_sys_bytes += (uint64_t)got;
             b->fd_at = got > 0 ? b->cur + got : -1;
         } else {
             b->fd_at = -1;   /* the descriptor's position is wherever it was */
@@ -707,15 +727,17 @@ SHIM(kernel32, ReadFile)
     io_us += t1 - t0;
     io_bytes += (uint64_t)got;
     io_calls++;
-    static int io_log = -1;
-    if (io_log < 0)
-        io_log = getenv("PUN_IO_LOG") != NULL;
-    if (io_log && t1 - io_last >= 5000000u) {
-        rt_log("io: %u ReadFile calls, %llu KB, %.1f ms in the last %.1f s", io_calls,
-               (unsigned long long)(io_bytes / 1024u), (double)io_us / 1000.0, (double)(t1 - io_last) / 1e6);
+    if (got < 4096)
+        io_small_reads++;
+    if (!io_last)
         io_last = t1;
-        io_us = io_bytes = 0;
-        io_calls = 0;
+    if (t1 - io_last >= 5000000u) {
+        rt_log("io: %u ReadFile calls (%u under 4 KB), %llu KB, %.1f ms; system: %u reads, %llu KB, %u seeks, %u opens in the last %.1f s",
+               io_calls, io_small_reads, (unsigned long long)(io_bytes / 1024u), (double)io_us / 1000.0, io_sys_reads,
+               (unsigned long long)(io_sys_bytes / 1024u), io_seeks, io_opens, (double)(t1 - io_last) / 1e6);
+        io_last = t1;
+        io_us = io_bytes = io_sys_bytes = 0;
+        io_calls = io_small_reads = io_sys_reads = io_seeks = io_opens = 0;
     }
     if (out)
         WR32(out, (uint32_t)got);
@@ -756,6 +778,7 @@ SHIM(kernel32, SetFilePointer)
     if (high)
         off = (int64_t)(((uint64_t)RD32(high) << 32) | dist);
     int whence = method == 1 ? SEEK_CUR : method == 2 ? SEEK_END : SEEK_SET;
+    io_seeks++;
     ReadBuf *b = o->ptr;
     off_t r;
     if (b && b->active) {
